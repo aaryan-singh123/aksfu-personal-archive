@@ -37,18 +37,17 @@ All tables use **header-based column mapping** (`readTable_`, `appendRowObj_`, `
 
 All requests are sent as `POST` with `Content-Type: text/plain;charset=utf-8` (Apps Script CORS-safe) and a JSON body `{ "action": "<name>", ... }`. Tokens (`sessionToken`, `vaultToken`, `guestToken`, `shareSessionToken`) are validated server-side.
 
-### A. Authentication, Recovery & Vault (Owner)
+### A. Authentication & Vault (Owner)
 - `ping` — Health check (`{ status, version, timestamp }`).
-- `login` `{ password }` — Rate-limited password check; returns `{ sessionToken, expiresAt, user }`.
-- `checkSession` `{ sessionToken, vaultToken? }` — Validates active session & vault state.
+- `login` `{ password }` — Rate-limited password check; returns `{ sessionToken, expiresAt, user, settings, initialData }` in a single roundtrip.
+- `checkSession` `{ sessionToken, vaultToken?, includeData? }` — Validates active session & vault state (optionally returns `settings` + `initialData`).
 - `logout` `{ sessionToken }` — Invalidates session and vault tokens.
-- `verifyRecovery` / `verifySecurity` `{ context: 'login'|'vault', answer }` — Rate-limited recovery answer check (fails if no recovery answer is set).
-- `resetWithRecovery` `{ context, answer, newPassword, sessionToken? }` — Resets login password (or Vault PIN when authenticated).
-- `setPassword` `{ sessionToken, context: 'login'|'vault', currentPassword?/currentPin?, password, answer?, wrappedKeyPin?, pinSalt?, wrappedKeyRecovery?, recoverySalt? }` — Updates hashed password/PIN and wrapped AES-256-GCM key material.
+- `setPassword` `{ sessionToken, context: 'login'|'vault', currentPassword?/currentPin?, password, wrappedKeyPin?, pinSalt?, wrappedKeyRecovery?, recoverySalt? }` — Updates hashed password/PIN and wrapped AES-256-GCM key material (no web password recovery exists).
 - `verifyVaultPin` `{ sessionToken, pin }` — Rate-limited PIN check; issues short-lived `vaultToken` and returns wrapped Vault encryption key.
 - `lockVault` `{ sessionToken }` — Clears active `vaultToken`.
 - `vaultStatus` `{ sessionToken, vaultToken? }` — Reports Vault status.
 - `upgradeVaultEncryption` `{ sessionToken, vaultToken, fileId, fileData?|content?, encryptionMeta }` — Replaces legacy unencrypted Vault item with AES-256-GCM ciphertext and purges unencrypted versions.
+- **Apps Script Editor-only Reset Helpers (not callable over HTTP):** `setOwnerPasswordFromEditor(newPassword)` and `setVaultPinFromEditor(newPin)` in `code.gs` allow the owner to reset credentials directly from Google Sheets → Extensions → Apps Script if ever forgotten.
 
 ### B. Personal Files & Folders (Owner Authenticated; Vault items additionally require `vaultToken`)
 - `list` `{ sessionToken, vaultToken? }` — Returns owned `files` and `folders` (excludes Vault items if Vault is locked).
@@ -88,12 +87,12 @@ All requests are sent as `POST` with `Content-Type: text/plain;charset=utf-8` (A
 - `guestCreateFolder` / `guestUpdateFolder` / `guestRenameFolder` / `guestMoveFolder` / `guestDeleteFolder` / `guestRestoreFolder`
 - `guestSaveNote` / `guestUpdateNote` / `guestUpdate` / `guestMoveFile` / `guestCopyFile` / `guestTrashFile` / `guestRestoreFile` / `guestDeleteFile`
 - `guestBulkTrash` / `guestBulkDelete` / `guestGetFolderArchiveManifest`
-- `guestCreateShare` / `guestListShares` / `guestRevokeShare` (never auto-published to public directory).
+- `guestCreateShare` / `guestUpdateShare` / `guestRegenerateShareKey` / `guestListShares` / `guestRevokeShare` — Guests can share their own uploads as Public (listed in Shared Space), Unlisted, or Private (Access Key) with Viewer/Editor permissions and expiry presets (`5m`..`30d`).
 
 ### E. Sharing, Access Keys & Shared Workspace
 - `createShare` / `share` `{ sessionToken, vaultToken?, resourceType, resourceId, visibility: 'public'|'unlisted'|'private', requiresKey?, expiryPreset: '5m'|'15m'|'20m'|'30m'|'1h'|'24h'|'7d'|'30d'|'never', maxAccessCount?, role: 'viewer'|'editor', permissions?, allowComments? }`
 - `listMyShares` / `updateShare` / `revokeShare` / `regenerateShareKey` / `getShareHistory`
-- `listPublicShares` `{}` — Public directory of active, non-expired, non-key, owner-published shares only.
+- `listPublicShares` `{}` — Public directory of active, non-expired, non-key shares explicitly marked Public by Owner or Guest uploaders.
 - `accessShare` `{ shareToken, accessKey?, shareSessionToken? }`
 - `verifyShareKey` `{ shareToken, accessKey }`
 - `shareListFolder` / `shareGetFolderArchiveManifest` / `shareDownload` / `sharePreview`

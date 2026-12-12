@@ -15,7 +15,7 @@ const CONFIG = {
   VAULT_TTL_MINUTES: 15,
   GUEST_RETENTION_HOURS: 24,
   SHARE_SESSION_TTL_MINUTES: 120,
-  HASH_ITERATIONS: 600,
+  HASH_ITERATIONS: 25,
   MAX_PERSONAL_UPLOAD_BYTES: 15 * 1024 * 1024, // 15 MB (safe under GAS 50MB payload & 6-min execution limit)
   MAX_GUEST_FILE_BYTES: 5 * 1024 * 1024,       // 5 MB per guest file
   MAX_GUEST_FILES: 20,                         // Max active files per guest session
@@ -145,7 +145,22 @@ const SCHEMA_DEFINITIONS = {
 //  ENTRY POINTS
 // ============================================================================
 
+let _execTableCache = {};
+
+function resetExecCache_() {
+  _execTableCache = {};
+}
+
+function invalidateTableCache_(sheetName) {
+  delete _execTableCache[sheetName];
+  if (sheetName === SHEETS.SHARES || sheetName === SHEETS.PERMISSIONS ||
+      sheetName === SHEETS.FILES || sheetName === SHEETS.FOLDERS) {
+    try { CacheService.getScriptCache().remove('pub_shares_v3'); } catch (e) {}
+  }
+}
+
 function doGet(e) {
+  resetExecCache_();
   try {
     const params = (e && e.parameter) || {};
     if (params.action === 'health' || params.action === 'ping') {
@@ -166,6 +181,7 @@ function doGet(e) {
 }
 
 function doPost(e) {
+  resetExecCache_();
   try {
     if (!e || !e.postData || !e.postData.contents) {
       return jsonOut({ error: 'Empty request body', code: 'BAD_REQUEST' });
@@ -212,7 +228,7 @@ function makeError_(code, message) {
 // ============================================================================
 
 const MUTATING_ACTIONS = new Set([
-  'login', 'logout', 'verifyRecovery', 'resetWithRecovery',
+  'login', 'logout',
   'setPassword', 'verifyVaultPin', 'lockVault', 'updateSetting',
   'upload', 'update', 'updateMeta', 'updateTags', 'trashFile', 'restoreFile',
   'delete', 'bulkTrash', 'bulkDeleteForever', 'bulkMove', 'emptyTrash',
@@ -223,7 +239,8 @@ const MUTATING_ACTIONS = new Set([
   'createGuestSession', 'recoverGuestSession', 'guestUpload', 'guestCreateFolder',
   'guestRenameFolder', 'guestUpdateFolder', 'guestMoveFolder', 'guestDeleteFolder', 'guestRestoreFolder',
   'guestSaveNote', 'guestUpdateNote', 'guestUpdate', 'guestMoveFile', 'guestCopyFile',
-  'guestTrashFile', 'guestRestoreFile', 'guestDeleteFile', 'guestCreateShare', 'guestRevokeShare',
+  'guestTrashFile', 'guestRestoreFile', 'guestDeleteFile', 'guestCreateShare', 'guestUpdateShare',
+  'guestRegenerateShareKey', 'guestRevokeShare',
   'accessShare', 'verifyShareKey', 'shareDownload', 'shareUpload', 'shareEditItem',
   'shareCreateFolder', 'shareDeleteItem', 'addShareComment',
   'adminApproveGuestFile', 'adminRejectGuestFile', 'adminMoveGuestToPersonal',
@@ -254,11 +271,6 @@ function dispatchAction_(action, body) {
       return handleLogout_(body);
     case 'checkSession':
       return handleCheckSession_(body);
-    case 'verifySecurity':
-    case 'verifyRecovery':
-      return handleVerifyRecovery_(body);
-    case 'resetWithRecovery':
-      return handleResetWithRecovery_(body);
 
     // --- Public / Shared Workspace (Unauthenticated or Share-Key Authenticated) ---
     case 'listPublicShares':
@@ -334,6 +346,10 @@ function dispatchAction_(action, body) {
       return handleGuestGetFolderArchiveManifest_(body);
     case 'guestCreateShare':
       return handleGuestCreateShare_(body);
+    case 'guestUpdateShare':
+      return handleGuestUpdateShare_(body);
+    case 'guestRegenerateShareKey':
+      return handleGuestRegenerateShareKey_(body);
     case 'guestRevokeShare':
       return handleGuestRevokeShare_(body);
     case 'guestListShares':
@@ -683,18 +699,24 @@ function getSpreadsheet_() {
   return SpreadsheetApp.getActiveSpreadsheet();
 }
 
-function ensureSheet_(sheetName) {
+function ensureSheet_(sheetName, forceCheck) {
   const ss = getSpreadsheet_();
   const requiredHeaders = SCHEMA_DEFINITIONS[sheetName];
   if (!requiredHeaders) {
     throw makeError_('SCHEMA_ERROR', 'Unknown sheet: ' + sheetName);
   }
+  const cache = CacheService.getScriptCache();
+  const cacheKey = 'sch_ok_' + sheetName;
   let sheet = ss.getSheetByName(sheetName);
+  if (sheet && !forceCheck && cache.get(cacheKey) === CONFIG.SCHEMA_VERSION) {
+    return sheet;
+  }
   if (!sheet) {
     sheet = ss.insertSheet(sheetName);
     sheet.getRange(1, 1, 1, requiredHeaders.length)
       .setNumberFormat('@')
       .setValues([requiredHeaders]);
+    try { cache.put(cacheKey, CONFIG.SCHEMA_VERSION, 3600); } catch (e) {}
     return sheet;
   }
   const lastCol = sheet.getLastColumn();
@@ -702,10 +724,11 @@ function ensureSheet_(sheetName) {
     sheet.getRange(1, 1, 1, requiredHeaders.length)
       .setNumberFormat('@')
       .setValues([requiredHeaders]);
+    try { cache.put(cacheKey, CONFIG.SCHEMA_VERSION, 3600); } catch (e) {}
     return sheet;
   }
   const currentHeaders = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(String);
-  // Special handling for legacy headerless Settings sheet (do not corrupt until migration, or append missing cols cleanly)
+  // Special handling for legacy headerless Settings sheet (do not corrupt until migration)
   if (sheetName === SHEETS.SETTINGS && currentHeaders[0] !== 'Key') {
     return sheet;
   }
@@ -718,21 +741,27 @@ function ensureSheet_(sheetName) {
       .setNumberFormat('@')
       .setValues([missing]);
   }
+  try { cache.put(cacheKey, CONFIG.SCHEMA_VERSION, 3600); } catch (e) {}
   return sheet;
 }
 
-function ensureAllSheets_() {
+function ensureAllSheets_(forceCheck) {
   Object.keys(SCHEMA_DEFINITIONS).forEach(function(name) {
-    ensureSheet_(name);
+    ensureSheet_(name, forceCheck);
   });
 }
 
 function readTable_(sheetName) {
-  const sheet = ensureSheet_(sheetName);
+  if (_execTableCache[sheetName]) {
+    return _execTableCache[sheetName];
+  }
+  const sheet = ensureSheet_(sheetName, false);
   const lastRow = sheet.getLastRow();
   const lastCol = sheet.getLastColumn();
   if (lastRow < 1 || lastCol < 1) {
-    return { sheet: sheet, headers: SCHEMA_DEFINITIONS[sheetName] || [], rows: [] };
+    const emptyTbl = { sheet: sheet, headers: SCHEMA_DEFINITIONS[sheetName] || [], rows: [] };
+    _execTableCache[sheetName] = emptyTbl;
+    return emptyTbl;
   }
   const values = sheet.getRange(1, 1, lastRow, lastCol).getValues();
   const headers = values[0].map(String);
@@ -750,7 +779,9 @@ function readTable_(sheetName) {
     }
     if (hasAny) rows.push(obj);
   }
-  return { sheet: sheet, headers: headers, rows: rows };
+  const tbl = { sheet: sheet, headers: headers, rows: rows };
+  _execTableCache[sheetName] = tbl;
+  return tbl;
 }
 
 function sanitizeScalar_(val, maxLen) {
@@ -790,24 +821,32 @@ function formatRowForHeaders_(headers, obj) {
 }
 
 function appendRowObj_(sheetName, obj) {
-  const sheet = ensureSheet_(sheetName);
-  const lastCol = Math.max(sheet.getLastColumn(), 1);
-  const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(String);
+  const sheet = ensureSheet_(sheetName, false);
+  const tbl = _execTableCache[sheetName];
+  let headers;
+  if (tbl && tbl.headers && tbl.headers.length) {
+    headers = tbl.headers;
+  } else {
+    const lastCol = Math.max(sheet.getLastColumn(), 1);
+    headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(String);
+  }
   const rowArr = formatRowForHeaders_(headers, obj);
   const targetRow = sheet.getLastRow() + 1;
   sheet.getRange(targetRow, 1, 1, headers.length)
     .setNumberFormat('@')
     .setValues([rowArr]);
+  invalidateTableCache_(sheetName);
   return Object.assign({ _rowIndex: targetRow }, obj);
 }
 
 function updateRowObj_(sheetName, rowIndex, headers, currentObj, patchObj) {
-  const sheet = ensureSheet_(sheetName);
+  const sheet = ensureSheet_(sheetName, false);
   const merged = Object.assign({}, currentObj, patchObj);
   const rowArr = formatRowForHeaders_(headers, merged);
   sheet.getRange(rowIndex, 1, 1, headers.length)
     .setNumberFormat('@')
     .setValues([rowArr]);
+  invalidateTableCache_(sheetName);
   return merged;
 }
 
@@ -817,6 +856,7 @@ function deleteRowIndices_(sheet, indices) {
   sorted.forEach(function(rowIdx) {
     if (rowIdx >= 2) sheet.deleteRow(rowIdx);
   });
+  try { invalidateTableCache_(sheet.getName()); } catch (e) { _execTableCache = {}; }
 }
 
 function findOneInTable_(table, colName, val) {
@@ -944,8 +984,9 @@ function ensureDefaultSettings_() {
  * Safe to run multiple times from Apps Script Editor.
  */
 function initializeDatabase() {
+  resetExecCache_();
   return withScriptLock_(function() {
-    ensureAllSheets_();
+    ensureAllSheets_(true);
     ensureBootstrapOwner_();
     ensureDefaultSettings_();
     logActivity_('system', 'system', 'init_db', '', 'system', 'Database', 'Initialized schema v' + CONFIG.SCHEMA_VERSION, 'personal');
@@ -959,6 +1000,7 @@ function initializeDatabase() {
  * Idempotent: preserves existing records and skips already-migrated FileIDs.
  */
 function migrateDatabase() {
+  resetExecCache_();
   return withScriptLock_(function() {
     const ss = getSpreadsheet_();
     const now = new Date().toISOString();
@@ -1042,7 +1084,8 @@ function migrateDatabase() {
         .setNumberFormat('@')
         .setValues([SCHEMA_DEFINITIONS.Settings]);
     }
-    ensureAllSheets_();
+    ensureAllSheets_(true);
+    resetExecCache_();
 
     // 4. Create or update Users owner row from legacy credentials
     const usersTable = readTable_(SHEETS.USERS);
@@ -1298,17 +1341,17 @@ function handleLogin_(body) {
       userId: freshOwner.UserID,
       displayName: freshOwner.DisplayName || 'Owner',
       hasVaultPin: Boolean(freshOwner.VaultPinHash),
-      hasLoginRecovery: Boolean(freshOwner.LoginRecoveryHash),
-      hasVaultRecovery: Boolean(freshOwner.VaultRecoveryHash),
       needsPasswordSetup: freshOwner.NeedsPasswordSetup === 'true'
-    }
+    },
+    settings: getAllSettingsInternal_(),
+    initialData: listWorkspaceItems_('personal', CONFIG.OWNER_ID, false)
   };
 }
 
 function handleCheckSession_(body) {
   const ctx = requireOwnerAuth_(body);
   const vaultUnlocked = isVaultTokenValid_(ctx.owner, body.vaultToken);
-  return {
+  const res = {
     success: true,
     authenticated: true,
     vaultUnlocked: vaultUnlocked,
@@ -1317,11 +1360,14 @@ function handleCheckSession_(body) {
       userId: ctx.owner.UserID,
       displayName: ctx.owner.DisplayName || 'Owner',
       hasVaultPin: Boolean(ctx.owner.VaultPinHash),
-      hasLoginRecovery: Boolean(ctx.owner.LoginRecoveryHash),
-      hasVaultRecovery: Boolean(ctx.owner.VaultRecoveryHash),
       needsPasswordSetup: ctx.owner.NeedsPasswordSetup === 'true'
     }
   };
+  if (body.includeData) {
+    res.settings = getAllSettingsInternal_();
+    res.initialData = listWorkspaceItems_('personal', CONFIG.OWNER_ID, vaultUnlocked);
+  }
+  return res;
 }
 
 function handleLogout_(body) {
@@ -1474,68 +1520,46 @@ function handleUpgradeVaultEncryption_(body) {
   return { success: true, file: sanitizeFileDto_(updated, false) };
 }
 
-function handleVerifyRecovery_(body) {
-  const bucket = 'recovery_' + (body.context || 'login');
-  const rl = checkRateLimit_(bucket, CONFIG.VAULT_MAX_ATTEMPTS, CONFIG.RATE_LIMIT_WINDOW_SEC);
-  if (!rl.allowed) {
-    return { success: false, code: 'RATE_LIMITED', error: 'Too many recovery attempts. Wait ' + rl.waitSec + 's.' };
-  }
-  const owner = ensureBootstrapOwner_();
-  const ans = (body.answer || '').trim().toLowerCase();
-  if (!ans) {
-    return { success: false, error: 'Recovery answer is required.' };
-  }
-  const targetHash = body.context === 'vault' ? owner.VaultRecoveryHash : owner.LoginRecoveryHash;
-  if (!targetHash) {
-    return { success: false, error: 'No recovery answer has been set for this credential.' };
-  }
-  if (!verifySecret_(ans, targetHash)) {
-    recordRateFailure_(bucket, CONFIG.VAULT_MAX_ATTEMPTS, CONFIG.RATE_LIMIT_WINDOW_SEC);
-    return { success: false, error: 'Incorrect recovery answer.' };
-  }
-  clearRateLimit_(bucket);
-  return { success: true };
-}
-
-function handleResetWithRecovery_(body) {
-  const bucket = 'recovery_' + (body.context || 'login');
-  const check = handleVerifyRecovery_(body);
-  if (!check.success) return check;
-  const users = readTable_(SHEETS.USERS);
-  const owner = findOneInTable_(users, 'UserID', CONFIG.OWNER_ID);
-  const newSecret = body.newPassword !== undefined ? String(body.newPassword).trim() : '';
-  if (body.context === 'login') {
-    if (newSecret.length < 4) return { success: false, error: 'New password must be at least 4 characters.' };
+/**
+ * Owner-only helper runnable directly from Google Sheets -> Extensions -> Apps Script Editor
+ * (never exposed over HTTP API). Use this if you ever forget your login password.
+ */
+function setOwnerPasswordFromEditor(newPassword) {
+  resetExecCache_();
+  return withScriptLock_(function() {
+    const pw = String(newPassword || '').trim();
+    if (pw.length < 4) throw new Error('Password must be at least 4 characters.');
+    const owner = ensureBootstrapOwner_();
+    const users = readTable_(SHEETS.USERS);
     updateRowObj_(SHEETS.USERS, owner._rowIndex, users.headers, owner, {
-      PasswordHash: hashSecret_(newSecret),
+      PasswordHash: hashSecret_(pw),
       NeedsPasswordSetup: 'false',
       SessionTokenHash: '',
       SessionExpiresAt: '',
       UpdatedAt: new Date().toISOString()
     });
-    logActivity_('owner', CONFIG.OWNER_ID, 'password_reset', '', 'auth', 'Login Password', 'Reset via recovery answer', 'personal');
-    return { success: true };
-  }
-  if (body.context === 'vault') {
-    // Vault reset requires owner session OR valid login password
-    if (!body.sessionToken) {
-      return { success: false, error: 'Log into Personal Workspace before resetting Vault PIN.' };
-    }
-    requireOwnerAuth_(body);
-    if (!/^\d{4,8}$/.test(newSecret)) return { success: false, error: 'Vault PIN must be 4 to 8 digits.' };
-    const patch = {
-      VaultPinHash: hashSecret_(newSecret),
+    return { success: true, message: 'Owner login password updated from Script Editor.' };
+  });
+}
+
+/**
+ * Owner-only helper runnable directly from Apps Script Editor to reset Vault PIN.
+ */
+function setVaultPinFromEditor(newPin) {
+  resetExecCache_();
+  return withScriptLock_(function() {
+    const pin = String(newPin || '').trim();
+    if (!/^\d{4,8}$/.test(pin)) throw new Error('Vault PIN must be 4 to 8 digits.');
+    const owner = ensureBootstrapOwner_();
+    const users = readTable_(SHEETS.USERS);
+    updateRowObj_(SHEETS.USERS, owner._rowIndex, users.headers, owner, {
+      VaultPinHash: hashSecret_(pin),
       VaultTokenHash: '',
       VaultExpiresAt: '',
       UpdatedAt: new Date().toISOString()
-    };
-    if (body.wrappedKeyPin) patch.VaultWrappedKeyPin = String(body.wrappedKeyPin);
-    if (body.pinSalt) patch.VaultPinSalt = String(body.pinSalt);
-    updateRowObj_(SHEETS.USERS, owner._rowIndex, users.headers, owner, patch);
-    logActivity_('owner', CONFIG.OWNER_ID, 'vault_pin_reset', '', 'vault', 'Vault PIN', 'Reset via recovery', 'personal');
-    return { success: true };
-  }
-  return { success: false, error: 'Unknown context' };
+    });
+    return { success: true, message: 'Vault PIN updated from Script Editor.' };
+  });
 }
 
 function handleSetPassword_(body) {
@@ -1776,11 +1800,21 @@ function logActivity_(actorType, actorId, action, resourceId, resourceType, reso
 function listWorkspaceItems_(workspaceType, ownerId, vaultUnlocked) {
   const filesTbl = readTable_(SHEETS.FILES);
   const foldersTbl = readTable_(SHEETS.FOLDERS);
-  const notesTbl = readTable_(SHEETS.NOTES);
   const sharesTbl = readTable_(SHEETS.SHARES);
 
+  let hasNotes = false;
+  for (let i = 0; i < filesTbl.rows.length; i++) {
+    const r = filesTbl.rows[i];
+    if (r.WorkspaceType === workspaceType && r.OwnerID === ownerId && r.Category === 'Note') {
+      hasNotes = true;
+      break;
+    }
+  }
   const noteMetaMap = {};
-  notesTbl.rows.forEach(function(n) { noteMetaMap[n.FileID] = n; });
+  if (hasNotes) {
+    const notesTbl = readTable_(SHEETS.NOTES);
+    notesTbl.rows.forEach(function(n) { noteMetaMap[n.FileID] = n; });
+  }
 
   const activeShareByRes = {};
   const nowMs = Date.now();
@@ -3278,12 +3312,13 @@ function handleGuestGetSessionInfo_(body) {
 function handleGuestList_(body) {
   const ctx = requireGuestAuth_(body);
   const res = listWorkspaceItems_('guest', ctx.guest.GuestID, false);
-  const usage = recalculateGuestUsage_(ctx.guest.GuestID);
+  let totalBytes = 0;
+  res.files.forEach(function(f) { totalBytes += (Number(f.FileSizeBytes) || 0); });
   res.session = {
     guestId: ctx.guest.GuestID,
     expiresAt: ctx.guest.ExpiresAt,
-    filesCount: usage.count,
-    storageBytes: usage.bytes,
+    filesCount: res.files.length,
+    storageBytes: totalBytes,
     maxFiles: parseInt(ctx.guest.MaxFiles, 10) || CONFIG.MAX_GUEST_FILES,
     maxStorageBytes: parseInt(ctx.guest.MaxStorageBytes, 10) || CONFIG.MAX_GUEST_TOTAL_BYTES,
     maxFileSizeBytes: parseInt(ctx.guest.MaxFileSizeBytes, 10) || CONFIG.MAX_GUEST_FILE_BYTES
@@ -3690,11 +3725,9 @@ function createShareRecord_(opts) {
     resTitle = dRow.FolderName;
   }
 
-  // IMPORTANT SECURITY RULE: Never automatically publish guest uploads to public listing!
+  // Guests and Owner both explicitly choose public, unlisted, or private visibility.
+  // Default remains private/unlisted unless uploader explicitly chooses public.
   let visibility = String(opts.visibility || 'unlisted').toLowerCase();
-  if (opts.ownerType === 'guest' && visibility === 'public') {
-    visibility = 'unlisted'; // Guest shares remain unlisted or private-key until Owner approves/publishes
-  }
   if (['public', 'unlisted', 'private'].indexOf(visibility) === -1) {
     visibility = 'private';
   }
@@ -3756,8 +3789,8 @@ function createShareRecord_(opts) {
     });
   }
 
-  // Update resource Visibility marker (only if owner explicitly sets public)
-  if (opts.ownerType === 'owner' && visibility === 'public') {
+  // Update resource Visibility marker when explicitly shared as public
+  if (visibility === 'public') {
     if (resourceType === 'file') {
       const filesTbl = readTable_(SHEETS.FILES);
       const fRow = findOneInTable_(filesTbl, 'FileID', resourceId);
@@ -3840,13 +3873,13 @@ function handleGuestCreateShare_(body) {
     ownerId: ctx.guest.GuestID,
     ownerType: 'guest',
     title: body.title,
-    visibility: body.requiresKey ? 'private' : 'unlisted',
-    requiresKey: Boolean(body.requiresKey),
+    visibility: body.visibility || (body.requiresKey ? 'private' : 'unlisted'),
+    requiresKey: body.requiresKey,
     expiryPreset: body.expiryPreset || '24h',
     maxAccessCount: body.maxAccessCount || 0,
-    allowComments: false,
-    role: 'viewer',
-    permissions: { canPreview: true, canDownload: body.canDownload !== false }
+    allowComments: body.allowComments !== false,
+    role: body.role || 'viewer',
+    permissions: body.permissions || { canPreview: true, canDownload: body.canDownload !== false }
   });
 }
 
@@ -3884,11 +3917,10 @@ function listOwnerSharesInternal_(ownerId, ownerType) {
   return { success: true, shares: list };
 }
 
-function handleOwnerUpdateShare_(body) {
-  requireOwnerAuth_(body);
+function updateShareInternal_(ownerId, ownerType, body) {
   const sharesTbl = readTable_(SHEETS.SHARES);
   const share = findOneInTable_(sharesTbl, 'ShareID', body.shareId);
-  if (!share || share.OwnerID !== CONFIG.OWNER_ID || share.OwnerType !== 'owner') {
+  if (!share || share.OwnerID !== ownerId || share.OwnerType !== ownerType) {
     throw makeError_('NOT_FOUND', 'Share not found.');
   }
   const now = new Date().toISOString();
@@ -3898,7 +3930,7 @@ function handleOwnerUpdateShare_(body) {
   }
   if (body.expiryPreset) {
     patch.ExpiryPreset = body.expiryPreset;
-    patch.ExpiryAt = computeExpiryAt_(body.expiryPreset, true);
+    patch.ExpiryAt = computeExpiryAt_(body.expiryPreset, ownerType === 'owner');
     if (share.Status === 'expired') patch.Status = 'active';
   }
   if (body.maxAccessCount !== undefined) patch.MaxAccessCount = String(Math.max(0, parseInt(body.maxAccessCount, 10) || 0));
@@ -3912,9 +3944,19 @@ function handleOwnerUpdateShare_(body) {
     if (pRow) {
       updateRowObj_(SHEETS.PERMISSIONS, pRow._rowIndex, permsTbl.headers, pRow, Object.assign(norm, { UpdatedAt: now }));
     }
-    logActivity_('owner', CONFIG.OWNER_ID, 'permission_change', share.ShareID, share.ResourceType, share.Title, 'Role=' + norm.Role, 'personal');
+    logActivity_(ownerType, ownerId, 'permission_change', share.ShareID, share.ResourceType, share.Title, 'Role=' + norm.Role, ownerType === 'guest' ? 'guest' : 'personal');
   }
   return { success: true, share: updatedShare };
+}
+
+function handleOwnerUpdateShare_(body) {
+  requireOwnerAuth_(body);
+  return updateShareInternal_(CONFIG.OWNER_ID, 'owner', body);
+}
+
+function handleGuestUpdateShare_(body) {
+  const ctx = requireGuestAuth_(body);
+  return updateShareInternal_(ctx.guest.GuestID, 'guest', body);
 }
 
 function revokeShareByRow_(sharesTbl, shareRow, actorType, actorId) {
@@ -3985,11 +4027,10 @@ function handleGuestRevokeShare_(body) {
   return { success: true };
 }
 
-function handleOwnerRegenerateShareKey_(body) {
-  requireOwnerAuth_(body);
+function regenerateShareKeyInternal_(ownerId, ownerType, shareId) {
   const sharesTbl = readTable_(SHEETS.SHARES);
-  const share = findOneInTable_(sharesTbl, 'ShareID', body.shareId);
-  if (!share || share.OwnerID !== CONFIG.OWNER_ID || share.OwnerType !== 'owner') {
+  const share = findOneInTable_(sharesTbl, 'ShareID', shareId);
+  if (!share || share.OwnerID !== ownerId || share.OwnerType !== ownerType) {
     throw makeError_('NOT_FOUND', 'Share not found.');
   }
   const now = new Date().toISOString();
@@ -4013,8 +4054,18 @@ function handleOwnerRegenerateShareKey_(body) {
     RevokedAt: ''
   });
   updateRowObj_(SHEETS.SHARES, share._rowIndex, sharesTbl.headers, share, { RequiresKey: 'true', UpdatedAt: now });
-  logActivity_('owner', CONFIG.OWNER_ID, 'key_rotate', share.ShareID, share.ResourceType, share.Title, 'Regenerated access key', 'personal');
+  logActivity_(ownerType, ownerId, 'key_rotate', share.ShareID, share.ResourceType, share.Title, 'Regenerated access key', ownerType === 'guest' ? 'guest' : 'personal');
   return { success: true, accessKey: newKey, keyHint: hint };
+}
+
+function handleOwnerRegenerateShareKey_(body) {
+  requireOwnerAuth_(body);
+  return regenerateShareKeyInternal_(CONFIG.OWNER_ID, 'owner', body.shareId);
+}
+
+function handleGuestRegenerateShareKey_(body) {
+  const ctx = requireGuestAuth_(body);
+  return regenerateShareKeyInternal_(ctx.guest.GuestID, 'guest', body.shareId);
 }
 
 function handleGetShareHistory_(body) {
@@ -4034,6 +4085,19 @@ function handleGetShareHistory_(body) {
 // ---------- SHARED WORKSPACE RESOLUTION & VALIDATION ----------
 
 function handleListPublicShares_() {
+  const nowMs = Date.now();
+  const cache = CacheService.getScriptCache();
+  try {
+    const cachedRaw = cache.get('pub_shares_v3');
+    if (cachedRaw) {
+      const parsed = JSON.parse(cachedRaw);
+      const valid = (parsed || []).filter(function(s) {
+        return !s.ExpiryAt || new Date(s.ExpiryAt).getTime() > nowMs;
+      });
+      return { success: true, shares: valid };
+    }
+  } catch (e) {}
+
   const sharesTbl = readTable_(SHEETS.SHARES);
   const permsTbl = readTable_(SHEETS.PERMISSIONS);
   const filesTbl = readTable_(SHEETS.FILES);
@@ -4046,13 +4110,11 @@ function handleListPublicShares_() {
   const folderById = {};
   foldersTbl.rows.forEach(function(f) { folderById[f.FolderID] = f; });
 
-  const nowMs = Date.now();
   const out = [];
   sharesTbl.rows.forEach(function(s) {
-    // Only explicitly public, non-key, owner-approved, non-expired, non-exhausted shares appear in public listing!
+    // Public directory includes active, non-key, explicitly public shares from Owner or Guest uploaders
     if (s.Status !== 'active') return;
     if (s.Visibility !== 'public' || s.RequiresKey === 'true') return;
-    if (s.OwnerType !== 'owner') return; // Never automatically publish guest uploads
     if (s.ExpiryAt && new Date(s.ExpiryAt).getTime() <= nowMs) return;
     const maxAcc = parseInt(s.MaxAccessCount, 10) || 0;
     const acc = parseInt(s.AccessCount, 10) || 0;
@@ -4069,6 +4131,7 @@ function handleListPublicShares_() {
     out.push(summary);
   });
   out.sort(function(a, b) { return new Date(b.CreatedAt) - new Date(a.CreatedAt); });
+  try { cache.put('pub_shares_v3', JSON.stringify(out), 60); } catch (e) {}
   return { success: true, shares: out };
 }
 
@@ -4748,8 +4811,7 @@ function setSettingValue_(key, value, category) {
   }
 }
 
-function handleGetSettings_(body) {
-  requireOwnerAuth_(body);
+function getAllSettingsInternal_() {
   const tbl = readTable_(SHEETS.SETTINGS);
   const out = {
     success: true,
@@ -4764,6 +4826,11 @@ function handleGetSettings_(body) {
     if (r.Key && !protectedKeys.has(r.Key)) out[r.Key] = r.Value;
   });
   return out;
+}
+
+function handleGetSettings_(body) {
+  requireOwnerAuth_(body);
+  return getAllSettingsInternal_();
 }
 
 function handleUpdateSetting_(body) {
@@ -5109,8 +5176,9 @@ function removeTriggers() {
  * 4. Purges personal Trash files older than TRASH_RETENTION_DAYS (with fixed Note check).
  */
 function runScheduledCleanup() {
+  resetExecCache_();
   return withScriptLock_(function() {
-    ensureAllSheets_();
+    ensureAllSheets_(false);
     const now = new Date();
     const nowMs = now.getTime();
     const nowIso = now.toISOString();

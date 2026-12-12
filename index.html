@@ -451,10 +451,9 @@
       </form>
       <div class="login-alt-links">
         <div class="login-alt-row">
-          <button type="button" class="btn btn-ghost" id="enterGuestFromLoginBtn">Guest Workspace</button>
+          <button type="button" class="btn btn-ghost" id="enterGuestFromLoginBtn">Guest Upload &amp; Share</button>
           <button type="button" class="btn btn-ghost" id="enterSharedFromLoginBtn">Shared Space</button>
         </div>
-        <button type="button" class="text-link" id="forgotPwBtn">Forgot password? Recover access</button>
       </div>
     </div>
   </div>
@@ -591,12 +590,13 @@
       <div id="sharedPanel" style="display:none;">
         <div class="info-banner" style="background:var(--surface); color:var(--ink);">
           <div>
-            <strong>Shared Workspace</strong> — Browse public shares or open a private share link with its Access Key.
+            <strong>Shared Workspace</strong> — Browse public shares, open a private link + Access Key, or upload your own files to share.
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-            <input type="text" id="openShareTokenInput" placeholder="Paste Share Link or Token" style="padding:7px 11px; border:1px solid var(--line); border-radius:var(--radius-sm); background:var(--bg); color:var(--ink); font-size:13px; min-width:210px;">
-            <input type="text" id="openShareKeyInput" placeholder="Access Key (if private)" style="padding:7px 11px; border:1px solid var(--line); border-radius:var(--radius-sm); background:var(--bg); color:var(--ink); font-size:13px; width:170px;">
+            <input type="text" id="openShareTokenInput" placeholder="Paste Share Link or Token" style="padding:7px 11px; border:1px solid var(--line); border-radius:var(--radius-sm); background:var(--bg); color:var(--ink); font-size:13px; min-width:200px;">
+            <input type="text" id="openShareKeyInput" placeholder="Access Key (if private)" style="padding:7px 11px; border:1px solid var(--line); border-radius:var(--radius-sm); background:var(--bg); color:var(--ink); font-size:13px; width:165px;">
             <button type="button" class="btn btn-primary btn-sm" id="openShareBtn">Open Share</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="sharedUploadOwnBtn">+ Upload &amp; Share</button>
             <button type="button" class="btn btn-ghost btn-sm" id="backToPublicDirectoryBtn" style="display:none;">← Public Directory</button>
           </div>
         </div>
@@ -682,7 +682,7 @@
         <h4>Security &amp; Vault</h4>
         <div class="settings-list">
           <div class="settings-row" style="cursor:pointer;" id="changeLoginPwRow">
-            <div><div class="label">Change Login Password</div><div class="sub">Salted server-side hash + optional recovery answer</div></div>
+            <div><div class="label">Change Login Password</div><div class="sub">Salted server-side hash (reset via Apps Script Editor if forgotten)</div></div>
             <span>›</span>
           </div>
           <div class="settings-row" style="cursor:pointer;" id="changeVaultPinRow">
@@ -1250,7 +1250,6 @@
       <button class="btn btn-ghost" id="cancelVaultPinBtn">Cancel</button>
       <button class="btn btn-primary" id="submitVaultPinBtn">Unlock</button>
     </div>
-    <button type="button" class="text-link" id="vaultForgotPinBtn" style="margin-top:8px;">Recover Vault with Recovery Key/Answer</button>
   </div>
 </div>
 
@@ -1260,7 +1259,7 @@
     <h2>Change Login Password</h2>
     <div class="field" id="currLoginPwField"><label>Current Password</label><input type="password" id="currLoginPwInput"></div>
     <div class="field"><label>New Password <span style="font-weight:400; color:var(--muted);">(min 4 chars)</span></label><input type="password" id="newLoginPwInput"></div>
-    <div class="field"><label>Recovery Question Answer <span style="font-weight:400; color:var(--muted);">(optional, for password reset)</span></label><input type="text" id="newLoginAnswerInput" placeholder="e.g. your favourite movie"></div>
+    <p style="font-size:12px; color:var(--muted); margin:6px 0 0;">No web password recovery is enabled. If forgotten, reset via Google Sheet → Extensions → Apps Script (<code>setOwnerPasswordFromEditor</code>).</p>
     <div class="modal-actions">
       <button class="btn btn-ghost" id="cancelChangeLoginPw">Cancel</button>
       <button class="btn btn-primary" id="saveChangeLoginPw">Save</button>
@@ -1274,25 +1273,10 @@
     <h2>Vault PIN &amp; Encryption</h2>
     <div class="field" id="currVaultPinField"><label>Current PIN <span style="font-weight:400; color:var(--muted);">(if already set)</span></label><input type="password" id="currVaultPinInput" maxlength="8" inputmode="numeric"></div>
     <div class="field"><label>New 4–8 digit PIN</label><input type="password" id="newVaultPinInput" maxlength="8" inputmode="numeric"></div>
-    <div class="field"><label>Recovery Question Answer <span style="font-weight:400; color:var(--muted);">(optional)</span></label><input type="text" id="newVaultAnswerInput"></div>
     <div id="vaultRecoveryCodeBox" style="display:none; background:var(--accent-soft); padding:10px; border-radius:var(--radius-sm); font-size:12px; margin-bottom:10px;"></div>
     <div class="modal-actions">
       <button class="btn btn-ghost" id="cancelChangeVaultPin">Cancel</button>
       <button class="btn btn-primary" id="saveChangeVaultPin">Save</button>
-    </div>
-  </div>
-</div>
-
-<!-- RECOVERY OVERLAY -->
-<div class="overlay" id="recoveryOverlay" style="display:none;">
-  <div class="modal">
-    <h2 id="recoveryTitle">Recover Access</h2>
-    <div class="field"><label for="recAnswerInput">Security Recovery Answer</label><input type="text" id="recAnswerInput" placeholder="Enter your configured recovery answer"></div>
-    <div class="field"><label for="recNewSecretInput" id="recNewSecretLabel">New Password</label><input type="password" id="recNewSecretInput"></div>
-    <div class="error-msg" id="recError"></div>
-    <div class="modal-actions">
-      <button type="button" class="btn btn-ghost" id="cancelRecoveryBtn">Cancel</button>
-      <button type="button" class="btn btn-primary" id="submitRecoveryBtn">Reset &amp; Continue</button>
     </div>
   </div>
 </div>
@@ -1524,32 +1508,62 @@
     return data;
   }
 
-  function xhrUploadCall(payload, onProgress, onRegisterXhr){
-    return new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      if(onRegisterXhr) onRegisterXhr(xhr);
-      xhr.open('POST', API_URL, true);
-      xhr.setRequestHeader('Content-Type', 'text/plain;charset=utf-8');
-      xhr.upload.onprogress = (ev) => {
-        if(ev.lengthComputable && onProgress) onProgress(Math.round((ev.loaded / ev.total) * 85));
-      };
-      xhr.onload = () => {
-        try{
-          if(xhr.status < 200 || xhr.status >= 300) return reject(new Error('HTTP ' + xhr.status));
-          const data = JSON.parse(xhr.responseText);
-          if(data.error) return reject(new Error(data.error));
-          if(onProgress) onProgress(100);
-          resolve(data);
-        }catch(e){ reject(new Error('Invalid server response')); }
-      };
-      xhr.onerror = () => reject(new Error('Network upload error'));
-      xhr.onabort = () => reject(new Error('Cancelled'));
-      const full = Object.assign({}, payload);
-      if(sessionToken && !full.sessionToken) full.sessionToken = sessionToken;
-      if(vaultToken && !full.vaultToken) full.vaultToken = vaultToken;
-      if(guestSession && guestSession.guestToken && !full.guestToken) full.guestToken = guestSession.guestToken;
-      xhr.send(JSON.stringify(full));
-    });
+  async function xhrUploadCall(payload, onProgress, onRegisterCancel){
+    const controller = new AbortController();
+    if(onRegisterCancel) onRegisterCancel(controller);
+
+    const full = Object.assign({}, payload);
+    if(sessionToken && !full.sessionToken) full.sessionToken = sessionToken;
+    if(vaultToken && !full.vaultToken) full.vaultToken = vaultToken;
+    if(guestSession && guestSession.guestToken && !full.guestToken) full.guestToken = guestSession.guestToken;
+
+    let pct = 24;
+    if(onProgress) onProgress(pct);
+    // Keep upload CORS-simple (fetch without XHR upload listeners) so Google Apps Script does not reject OPTIONS preflight.
+    const progressTimer = setInterval(() => {
+      pct = Math.min(88, pct + (pct < 60 ? 8 : 3));
+      if(onProgress) onProgress(pct);
+    }, 350);
+
+    try{
+      const res = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(full),
+        signal: controller.signal
+      });
+      if(!res.ok) throw new Error('HTTP ' + res.status);
+      const rawText = await res.text();
+      let data;
+      try{
+        data = JSON.parse(rawText);
+      }catch(parseErr){
+        if(rawText && rawText.trim().startsWith('<')){
+          throw new Error('Apps Script returned an HTML error page — check Web App deployment permissions and file size limit.');
+        }
+        throw new Error('Invalid server response');
+      }
+      if(data.error){
+        if(data.code === 'AUTH_REQUIRED' && (payload.action === 'upload' || (!payload.action && workspace === 'personal'))){
+          sessionToken = ''; sessionStorage.removeItem('aksfu_session_token');
+          showLoginScreen();
+        }
+        if(data.code === 'VAULT_LOCKED'){ lockVaultClient(false); }
+        const err = new Error(data.error);
+        err.code = data.code || '';
+        throw err;
+      }
+      if(onProgress) onProgress(100);
+      return data;
+    }catch(err){
+      if(err && err.name === 'AbortError') throw new Error('Cancelled');
+      if(err instanceof TypeError){
+        throw new Error('Upload network error — check internet connection, file size limit, or Apps Script Web App deployment.');
+      }
+      throw err;
+    }finally{
+      clearInterval(progressTimer);
+    }
   }
 
   function fileToBase64(file){
@@ -1714,6 +1728,24 @@
     $('settingsScreen').style.display = 'none';
   }
 
+  function applySettingsObj(s){
+    if(!s) return;
+    try{ localStorage.setItem('aksfu_settings_cache', JSON.stringify(s)); }catch(e){}
+    applyTheme(s.darkMode === 'true');
+    sortOrder = s.sortOrder || 'newest';
+    viewMode = s.viewMode || 'grid';
+    vaultAutoLockMinutes = parseInt(s.vaultAutoLockMinutes, 10) || 15;
+    $('sortSelect').value = sortOrder;
+    $('defaultSortSelect').value = sortOrder;
+    $('defaultViewSelect').value = viewMode;
+    $('vaultTimeoutSelect').value = String(vaultAutoLockMinutes);
+    setViewMode(viewMode, true);
+  }
+  try{
+    const cachedSet = JSON.parse(localStorage.getItem('aksfu_settings_cache') || 'null');
+    if(cachedSet){ applyTheme(cachedSet.darkMode === 'true'); viewMode = cachedSet.viewMode || 'grid'; sortOrder = cachedSet.sortOrder || 'newest'; }
+  }catch(e){}
+
   async function boot(){
     const params = new URLSearchParams(window.location.search);
     const shareParam = params.get('share');
@@ -1740,12 +1772,13 @@
     }
     if(sessionToken){
       try{
-        const chk = await apiCall('checkSession', {});
+        const chk = await apiCall('checkSession', { includeData: true });
         if(chk.authenticated){
           ownerUser = chk.user;
           showMainWorkspaceScreen();
-          await loadSettings();
-          await switchWorkspace('personal');
+          if(chk.settings) applySettingsObj(chk.settings);
+          await switchWorkspace('personal', Boolean(chk.initialData));
+          if(chk.initialData) applyPersonalListPayload(chk.initialData);
           return;
         }
       }catch(e){
@@ -1771,8 +1804,9 @@
         ownerUser = data.user;
         $('pwInput').value = '';
         showMainWorkspaceScreen();
-        await loadSettings();
-        await switchWorkspace('personal');
+        if(data.settings) applySettingsObj(data.settings);
+        await switchWorkspace('personal', Boolean(data.initialData));
+        if(data.initialData) applyPersonalListPayload(data.initialData);
       } else {
         $('loginError').textContent = data.error || 'Incorrect password.';
       }
@@ -1791,6 +1825,10 @@
   $('enterSharedFromLoginBtn').addEventListener('click', () => {
     showMainWorkspaceScreen();
     switchWorkspace('shared');
+  });
+  $('sharedUploadOwnBtn').addEventListener('click', async () => {
+    await switchWorkspace('guest');
+    openUploadModal();
   });
 
   async function doLogout(){
@@ -1847,10 +1885,11 @@
     $('sharedPanel').style.display = isShared ? 'block' : 'none';
     $('folderSubbar').style.display = (isShared && !activeShare) ? 'none' : 'flex';
 
-    // Show/hide owner-only items in More menu
-    ['menuMySharesBtn','menuActivityBtn','menuGuestAdminBtn','menuProductivityBtn','menuLogoutBtn'].forEach(id => {
+    // Show/hide owner-only items vs guest/shared in More menu
+    ['menuActivityBtn','menuGuestAdminBtn','menuProductivityBtn','menuLogoutBtn'].forEach(id => {
       $(id).style.display = isPersonal ? 'flex' : 'none';
     });
+    $('menuMySharesBtn').style.display = (isPersonal || isGuest) ? 'flex' : 'none';
     $('menuNewFolderBtn').style.display = isShared ? 'none' : 'flex';
     $('menuLoginOwnerBtn').style.display = (!isPersonal && !sessionToken) ? 'flex' : 'none';
     $('uploadLimitHint').textContent = isGuest
@@ -1947,16 +1986,30 @@
   async function loadSettings(){
     try{
       const s = await apiCall('getSettings', {});
-      applyTheme(s.darkMode === 'true');
-      sortOrder = s.sortOrder || 'newest';
-      viewMode = s.viewMode || 'grid';
-      vaultAutoLockMinutes = parseInt(s.vaultAutoLockMinutes, 10) || 15;
-      $('sortSelect').value = sortOrder;
-      $('defaultSortSelect').value = sortOrder;
-      $('defaultViewSelect').value = viewMode;
-      $('vaultTimeoutSelect').value = String(vaultAutoLockMinutes);
-      setViewMode(viewMode, true);
+      applySettingsObj(s);
     }catch(e){}
+  }
+
+  function updateStorageBadgeFromFiles(){
+    let totalBytes = 0;
+    files.forEach(f => {
+      if(String(f.IsTrash) !== 'true') totalBytes += (Number(f.FileSizeBytes) || 0);
+    });
+    $('storageBadgeText').textContent = formatBytes(totalBytes) + ' used';
+    $('storageBadgeBar').style.width = Math.min(100, (totalBytes / (500 * 1024 * 1024)) * 100) + '%';
+  }
+
+  function applyPersonalListPayload(data){
+    files = data.files || [];
+    folders = data.folders || [];
+    if(!data.vaultUnlocked && vaultToken){ lockVaultClient(true); }
+    $('loadingState').style.display = 'none';
+    renderWorkspaceBanner();
+    renderBreadcrumbs();
+    renderCounts();
+    renderTagChips();
+    renderFilesAndFolders();
+    updateStorageBadgeFromFiles();
   }
 
   async function loadPersonalFiles(){
@@ -1965,15 +2018,7 @@
     $('emptyState').style.display = 'none';
     try{
       const data = await apiCall('list', {});
-      files = data.files || [];
-      folders = data.folders || [];
-      if(!data.vaultUnlocked && vaultToken){ lockVaultClient(true); }
-      renderWorkspaceBanner();
-      renderBreadcrumbs();
-      renderCounts();
-      renderTagChips();
-      renderFilesAndFolders();
-      loadStorageStats();
+      applyPersonalListPayload(data);
     }catch(err){
       showToast('Could not load files: ' + err.message, true);
     }finally{
@@ -2922,6 +2967,7 @@
     const tags = uploadTags.join(',');
     const singleTitle = pendingRawFiles.length === 1 ? ($('titleInput').value.trim() || pendingRawFiles[0].name) : '';
 
+    const itemWs = workspace;
     let rejectedCount = 0;
     pendingRawFiles.forEach(file => {
       const ext = (file.name.split('.').pop() || '').toLowerCase();
@@ -2929,16 +2975,16 @@
         uploadQueue.push({
           id: 'q_' + Math.random().toString(36).slice(2), file, title: singleTitle || file.name,
           status: 'failed', progress: 0, error: `Exceeds ${formatBytes(maxBytes)} Apps Script upload limit`,
-          relPath: file.webkitRelativePath || '', parentFolderId: destFolderId, dupPolicy, desc, tags, isVault
+          relPath: file.webkitRelativePath || '', parentFolderId: destFolderId, dupPolicy, desc, tags, isVault, wsType: itemWs
         });
         rejectedCount++;
         return;
       }
-      if(workspace === 'guest' && BLOCKED_GUEST_EXT.has(ext)){
+      if(itemWs === 'guest' && BLOCKED_GUEST_EXT.has(ext)){
         uploadQueue.push({
           id: 'q_' + Math.random().toString(36).slice(2), file, title: file.name,
           status: 'failed', progress: 0, error: `Blocked file extension .${ext} in Guest Workspace`,
-          relPath: file.webkitRelativePath || '', parentFolderId: destFolderId, dupPolicy, desc, tags, isVault: false
+          relPath: file.webkitRelativePath || '', parentFolderId: destFolderId, dupPolicy, desc, tags, isVault: false, wsType: itemWs
         });
         rejectedCount++;
         return;
@@ -2946,7 +2992,7 @@
       uploadQueue.push({
         id: 'q_' + Math.random().toString(36).slice(2), file, title: singleTitle || file.name,
         status: 'queued', progress: 0, error: '', relPath: file.webkitRelativePath || '',
-        parentFolderId: destFolderId, dupPolicy, desc, tags, isVault
+        parentFolderId: destFolderId, dupPolicy, desc, tags, isVault, wsType: itemWs
       });
     });
 
@@ -3033,8 +3079,16 @@
       if(!next) break;
       next.status = 'uploading'; next.progress = 5;
       renderUploadQueues();
+      const itemWs = next.wsType || workspace;
       try{
-        const targetFolderId = await resolveRelativeUploadFolder(next.parentFolderId, next.relPath, workspace);
+        if(itemWs === 'guest' && (!guestSession || !guestSession.guestToken)){
+          const created = await apiCall('createGuestSession', {});
+          saveGuestStorage({
+            guestId: created.guestId, guestToken: created.guestToken,
+            recoveryCode: created.recoveryCode, expiresAt: created.expiresAt, limits: created.limits
+          });
+        }
+        const targetFolderId = await resolveRelativeUploadFolder(next.parentFolderId, next.relPath, itemWs);
         let b64 = '';
         let encMeta = null;
         let isEncrypted = false;
@@ -3049,7 +3103,7 @@
         }
         next.progress = 20; renderUploadQueues();
 
-        const act = workspace === 'guest' ? 'guestUpload' : (workspace === 'shared' ? 'shareUpload' : 'upload');
+        const act = itemWs === 'guest' ? 'guestUpload' : (itemWs === 'shared' ? 'shareUpload' : 'upload');
         const payload = {
           action: act,
           fileData: b64,
@@ -3064,14 +3118,27 @@
           isEncrypted,
           encryptionMeta: encMeta
         };
-        if(workspace === 'shared'){
+        if(itemWs === 'shared'){
           payload.shareToken = activeShare.share.ShareToken;
           payload.shareSessionToken = activeShare.shareSessionToken;
         }
-        await xhrUploadCall(payload, (pct) => { next.progress = Math.max(20, pct); renderUploadQueues(); }, (xhr) => { next.xhr = xhr; });
+        await xhrUploadCall(payload, (pct) => { next.progress = Math.max(20, pct); renderUploadQueues(); }, (ctrl) => { next.xhr = ctrl; });
         next.status = 'done'; next.progress = 100; next.xhr = null;
         uploadedAny = true;
       }catch(err){
+        if(err && (err.code === 'GUEST_AUTH_REQUIRED' || err.code === 'GUEST_SESSION_EXPIRED') && itemWs === 'guest'){
+          try{
+            saveGuestStorage(null);
+            const created = await apiCall('createGuestSession', {});
+            saveGuestStorage({
+              guestId: created.guestId, guestToken: created.guestToken,
+              recoveryCode: created.recoveryCode, expiresAt: created.expiresAt, limits: created.limits
+            });
+            next.status = 'queued'; next.progress = 0; next.error = ''; next.xhr = null;
+            renderUploadQueues();
+            continue;
+          }catch(_reErr){}
+        }
         if(next.status !== 'cancelled'){
           next.status = 'failed';
           next.error = err.message;
@@ -3643,14 +3710,14 @@
     shareTarget = { resourceType, item };
     $('shareTargetSummary').textContent = `Sharing ${resourceType}: "${item.FileName || item.FolderName}"`;
     $('shareResultBox').style.display = 'none';
-    $('shareVisSelect').value = workspace === 'guest' ? 'unlisted' : 'public';
-    $('shareVisSelect').querySelector('option[value="public"]').disabled = workspace === 'guest';
+    $('shareVisSelect').value = 'public';
+    $('shareVisSelect').querySelector('option[value="public"]').disabled = false;
     $('shareExpirySelect').querySelector('option[value="never"]').disabled = workspace === 'guest';
     $('shareExpirySelect').value = workspace === 'guest' ? '24h' : '7d';
-    $('shareOwnerPermsRow').style.display = workspace === 'guest' ? 'none' : 'grid';
+    $('shareOwnerPermsRow').style.display = 'grid';
     $('shareRoleSelect').value = 'viewer';
     $('permDownloadChk').checked = true;
-    $('permCommentsChk').checked = workspace !== 'guest';
+    $('permCommentsChk').checked = true;
     updatePermCheckboxesUI();
     $('shareOverlay').style.display = 'flex';
   }
@@ -3704,8 +3771,9 @@
     $('mySharesOverlay').style.display = 'flex';
     const box = $('mySharesList');
     box.innerHTML = 'Loading...';
+    const isGst = workspace === 'guest';
     try{
-      const res = await apiCall('listMyShares', {});
+      const res = await apiCall(isGst ? 'guestListShares' : 'listMyShares', {});
       const list = res.shares || [];
       if(!list.length){ box.innerHTML = '<div style="color:var(--muted);">No shares created yet.</div>'; return; }
       const base = window.location.origin === 'null' ? window.location.href.split('?')[0] : (window.location.origin + window.location.pathname);
@@ -3720,19 +3788,19 @@
             <td style="display:flex;gap:4px;flex-wrap:wrap;">
               <button type="button" class="btn btn-ghost btn-sm" data-scopy="${escapeHtml(base + '?share=' + encodeURIComponent(s.ShareToken))}">Copy</button>
               ${s.Status==='active' ? `<button type="button" class="btn btn-ghost btn-sm" data-srot="${s.ShareID}">New Key</button>` : ''}
-              <button type="button" class="btn btn-ghost btn-sm" data-shist="${s.ShareID}">History</button>
+              ${!isGst ? `<button type="button" class="btn btn-ghost btn-sm" data-shist="${s.ShareID}">History</button>` : ''}
               ${s.Status==='active' ? `<button type="button" class="btn btn-danger btn-sm" data-srev="${s.ShareID}">Revoke</button>` : ''}
             </td>
           </tr>`).join('') + '</tbody></table>';
       box.querySelectorAll('[data-scopy]').forEach(b => b.addEventListener('click', async () => { await navigator.clipboard.writeText(b.dataset.scopy); showToast('Link copied'); }));
       box.querySelectorAll('[data-srot]').forEach(b => b.addEventListener('click', async () => {
-        const r = await apiCall('regenerateShareKey', { shareId: b.dataset.srot });
+        const r = await apiCall(isGst ? 'guestRegenerateShareKey' : 'regenerateShareKey', { shareId: b.dataset.srot });
         await navigator.clipboard.writeText(r.accessKey);
         showToast('New key generated & copied: ' + r.accessKey);
         openMySharesModal();
       }));
       box.querySelectorAll('[data-srev]').forEach(b => b.addEventListener('click', async () => {
-        await apiCall('revokeShare', { shareId: b.dataset.srev });
+        await apiCall(isGst ? 'guestRevokeShare' : 'revokeShare', { shareId: b.dataset.srev });
         showToast('Share revoked');
         openMySharesModal();
       }));
@@ -4083,7 +4151,7 @@
   });
 
   function openChangeLoginPwModal(){
-    $('currLoginPwInput').value = ''; $('newLoginPwInput').value = ''; $('newLoginAnswerInput').value = '';
+    $('currLoginPwInput').value = ''; $('newLoginPwInput').value = '';
     $('currLoginPwField').style.display = (ownerUser && ownerUser.needsPasswordSetup) ? 'none' : 'block';
     $('changeLoginPwOverlay').style.display = 'flex';
   }
@@ -4094,7 +4162,7 @@
     const pw = $('newLoginPwInput').value.trim();
     if(pw.length < 4){ showToast('Password must be at least 4 characters', true); return; }
     try{
-      await apiCall('setPassword', { context:'login', currentPassword: curr, password: pw, answer: $('newLoginAnswerInput').value.trim() });
+      await apiCall('setPassword', { context:'login', currentPassword: curr, password: pw });
       if(ownerUser) ownerUser.needsPasswordSetup = false;
       showToast('Login password updated ✅');
       $('changeLoginPwOverlay').style.display = 'none';
@@ -4103,7 +4171,7 @@
   });
 
   $('changeVaultPinRow').addEventListener('click', () => {
-    $('currVaultPinInput').value = ''; $('newVaultPinInput').value = ''; $('newVaultAnswerInput').value = '';
+    $('currVaultPinInput').value = ''; $('newVaultPinInput').value = '';
     $('vaultRecoveryCodeBox').style.display = 'none';
     $('currVaultPinField').style.display = (ownerUser && !ownerUser.hasVaultPin) ? 'none' : 'block';
     $('changeVaultPinOverlay').style.display = 'flex';
@@ -4114,7 +4182,7 @@
     const currPin = $('currVaultPinInput').value.trim();
     if(!/^\d{4,8}$/.test(pin)){ showToast('PIN must be 4 to 8 digits', true); return; }
     try{
-      const payload = { context:'vault', currentPin: currPin, password: pin, answer: $('newVaultAnswerInput').value.trim() };
+      const payload = { context:'vault', currentPin: currPin, password: pin };
       let generatedRecCode = '';
       if(hasWebCrypto()){
         if(vaultMasterKey){
@@ -4141,35 +4209,6 @@
         $('changeVaultPinOverlay').style.display = 'none';
       }
     }catch(err){ showToast('Failed: ' + err.message, true); }
-  });
-
-  // Password / Vault recovery
-  let recContext = 'login';
-  $('forgotPwBtn').addEventListener('click', () => {
-    recContext = 'login';
-    $('recoveryTitle').textContent = 'Recover Login Password';
-    $('recNewSecretLabel').textContent = 'New Password';
-    $('recAnswerInput').value = ''; $('recNewSecretInput').value = ''; $('recError').textContent = '';
-    $('recoveryOverlay').style.display = 'flex';
-  });
-  $('vaultForgotPinBtn').addEventListener('click', () => {
-    recContext = 'vault';
-    $('recoveryTitle').textContent = 'Recover Vault PIN';
-    $('recNewSecretLabel').textContent = 'New 4–8 digit Vault PIN';
-    $('recAnswerInput').value = ''; $('recNewSecretInput').value = ''; $('recError').textContent = '';
-    $('recoveryOverlay').style.display = 'flex';
-  });
-  $('cancelRecoveryBtn').addEventListener('click', () => $('recoveryOverlay').style.display = 'none');
-  $('submitRecoveryBtn').addEventListener('click', async () => {
-    const answer = $('recAnswerInput').value.trim();
-    const newPassword = $('recNewSecretInput').value.trim();
-    if(!answer || !newPassword){ $('recError').textContent = 'Both fields are required.'; return; }
-    try{
-      const res = await apiCall('resetWithRecovery', { context: recContext, answer, newPassword });
-      if(!res.success){ $('recError').textContent = res.error || 'Recovery failed'; return; }
-      $('recoveryOverlay').style.display = 'none';
-      showToast('Credential reset ✅ Log in with your new credential.');
-    }catch(err){ $('recError').textContent = err.message; }
   });
 
   // Storage Analytics
