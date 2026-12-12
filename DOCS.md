@@ -17,8 +17,10 @@ All tables use **header-based column mapping** (`readTable_`, `appendRowObj_`, `
 | Sheet Tab | Purpose | Key Columns |
 |---|---|---|
 | `Users` | Owner auth credentials & wrapped Vault keys | `UserID`, `Role`, `DisplayName`, `PasswordHash`, `VaultPinHash`, `LoginRecoveryHash`, `VaultRecoveryHash`, `VaultWrappedKeyPin`, `VaultPinSalt`, `VaultWrappedKeyRecovery`, `VaultRecoverySalt`, `SessionTokenHash`, `SessionExpiresAt`, `VaultTokenHash`, `VaultExpiresAt`, `NeedsPasswordSetup`, `Status`, `CreatedAt`, `UpdatedAt` |
-| `Files` | Logical file/note metadata for Personal & Guest | `FileID`, `DriveFileID`, `OwnerID`, `WorkspaceType`, `ParentFolderID`, `FileName`, `OriginalFileName`, `Description`, `Category`, `MimeType`, `FileSizeBytes`, `FileSize`, `FileLink`, `Tags`, `Visibility`, `IsFavorite`, `IsVault`, `IsEncrypted`, `EncryptionMeta`, `IsTrash`, `TrashDate`, `GuestStatus`, `ChecksumSHA256`, `CurrentVersion`, `NoteContent`, `LastOpenedAt`, `CreatedAt`, `UpdatedAt` |
-| `Folders` | Nested folder hierarchy & customization | `FolderID`, `OwnerID`, `WorkspaceType`, `ParentFolderID`, `FolderName`, `Description`, `Color`, `Icon`, `Visibility`, `IsVault`, `IsTrash`, `TrashDate`, `GuestStatus`, `CreatedAt`, `UpdatedAt` |
+| `Files` | Logical file/note metadata for Personal Archive | `FileID`, `DriveFileID`, `OwnerID`, `WorkspaceType`, `ParentFolderID`, `FileName`, `OriginalFileName`, `Description`, `Category`, `MimeType`, `FileSizeBytes`, `FileSize`, `FileLink`, `Tags`, `Visibility`, `IsFavorite`, `IsVault`, `IsEncrypted`, `EncryptionMeta`, `IsTrash`, `TrashDate`, `GuestStatus`, `ChecksumSHA256`, `CurrentVersion`, `NoteContent`, `LastOpenedAt`, `CreatedAt`, `UpdatedAt` |
+| `Folders` | Personal nested folder hierarchy & customization | `FolderID`, `OwnerID`, `WorkspaceType`, `ParentFolderID`, `FolderName`, `Description`, `Color`, `Icon`, `Visibility`, `IsVault`, `IsTrash`, `TrashDate`, `GuestStatus`, `CreatedAt`, `UpdatedAt` |
+| `GuestFiles` | Dedicated metadata for Guest Mode uploads & notes (stored in `Document/Guest` on Drive) | `FileID`, `DriveFileID`, `ParentFolderID`, `FileName`, `OriginalFileName`, `Description`, `Tags`, `Category`, `MimeType`, `FileSizeBytes`, `FileSize`, `NoteContent`, `Visibility`, `AccessMode`, `TokenHash`, `BatchId`, `TimelineKey`, `ExpiresAt`, `CreatedAt`, `UpdatedAt` |
+| `GuestFolders` | Dedicated metadata for Guest Mode uploaded/created folders | `FolderID`, `DriveFolderID`, `ParentFolderID`, `FolderName`, `Description`, `Tags`, `Color`, `Icon`, `Visibility`, `AccessMode`, `TokenHash`, `BatchId`, `TimelineKey`, `ExpiresAt`, `CreatedAt`, `UpdatedAt` |
 | `Shares` | Public, Unlisted & Private share links | `ShareID`, `ShareToken`, `ResourceID`, `ResourceType`, `OwnerID`, `OwnerType`, `Title`, `Visibility`, `RequiresKey`, `MaxAccessCount`, `AccessCount`, `ExpiryPreset`, `ExpiryAt`, `Status`, `AllowComments`, `CreatedAt`, `UpdatedAt`, `RevokedAt` |
 | `AccessKeys` | Salted, iterated HMAC-SHA256 key hashes | `KeyID`, `ShareID`, `KeyHash`, `KeyHint`, `Status`, `FailedAttempts`, `LastVerifiedAt`, `CreatedAt`, `RevokedAt` |
 | `Permissions` | Role & granular permissions per Share | `PermissionID`, `ShareID`, `ResourceID`, `ResourceType`, `Role`, `CanView`, `CanPreview`, `CanDownload`, `CanUpload`, `CanRename`, `CanEdit`, `CanDelete`, `CreatedAt`, `UpdatedAt` |
@@ -78,28 +80,25 @@ All requests are sent as `POST` with `Content-Type: text/plain;charset=utf-8` (A
 - `restoreNoteVersion` / `restoreFileVersion` `{ sessionToken, vaultToken?, fileId, versionId }`
 - `uploadFileVersion` `{ sessionToken, vaultToken?, fileId, fileData, mimeType, originalFileName? }`
 
-### D. Guest Workspace (Isolated by `guestToken`)
-- `createGuestSession` `{ label? }` — Returns `{ guestId, guestToken, recoveryCode, expiresAt, limits }`.
-- `recoverGuestSession` `{ guestId?, recoveryCode }` — Issues fresh `guestToken`.
-- `guestGetSessionInfo` / `guestList` `{ guestToken }`
-- `guestUpload` `{ guestToken, fileData, mimeType, originalFileName, ... }` (5 MB/file, 20 files, 25 MB max, blocked executables).
-- `guestDownload` / `guestPreview` `{ guestToken, fileId }`
-- `guestCreateFolder` / `guestUpdateFolder` / `guestRenameFolder` / `guestMoveFolder` / `guestDeleteFolder` / `guestRestoreFolder`
-- `guestSaveNote` / `guestUpdateNote` / `guestUpdate` / `guestMoveFile` / `guestCopyFile` / `guestTrashFile` / `guestRestoreFile` / `guestDeleteFile`
-- `guestBulkTrash` / `guestBulkDelete` / `guestGetFolderArchiveManifest`
-- `guestCreateShare` / `guestUpdateShare` / `guestRegenerateShareKey` / `guestListShares` / `guestRevokeShare` — Guests can share their own uploads as Public (listed in Shared Space), Unlisted, or Private (Access Key) with Viewer/Editor permissions and expiry presets (`5m`..`30d`).
+### D. Guest Sharing Workspace (`guest.html` — Open Public & 4-Digit Token Private Sharing)
+Guest uploads live completely separately inside Google Drive folder `Document/Guest` and Google Sheets `GuestFiles` & `GuestFolders`:
+- **Timelines allowed (strictly validated on backend):** `5m`, `10m`, `1h`, `24h`, `7d`, `1M`. Once `ExpiresAt` passes, the Drive file/folder AND Sheet row are permanently deleted (`purgeExpiredGuestItems_()` + 5-minute trigger `runScheduledCleanup()`).
+- **Visibility & Permissions:** `public` (visible in Guest Directory) vs `private` (hidden behind unique 4-digit numeric token hash `TokenHash`); `view` (view/download/ZIP only) vs `edit` (anyone with access can edit, add to folder, or permanently delete).
+- `guestReserveToken` `{}` — Reserves an active-unique 4-digit numeric token (`1000`–`9999`, expanding to 5 digits only if active slots fill).
+- `guestList` `{ parentFolderId?, accessToken? }` — Returns non-expired Public folders/files at root, or navigates an authorized Public/Token-unlocked folder.
+- `guestUnlockByToken` `{ token, clientId? }` — Rate-limited 4-digit token lookup revealing matching active Private files/folders.
+- `guestUpload` `{ fileData, mimeType, originalFileName, fileName?, description?, tags?, parentFolderId?, timeline, visibility, accessMode, requestedToken?, batchId?, batchAuth?, accessToken? }`
+- `guestCreateFolder` / `guestSaveNote` / `guestUpdateFolder` / `guestUpdate` / `guestUpdateNote`
+- `guestDownload` / `guestPreview` / `guestGetFolderArchiveManifest`
+- `guestDeleteFile` / `guestDeleteFolder` / `guestBulkDelete` (requires `AccessMode === 'edit'` + valid Private token if private; permanently deletes Drive items and Sheet rows).
 
-### E. Sharing, Access Keys & Shared Workspace
-- `createShare` / `share` `{ sessionToken, vaultToken?, resourceType, resourceId, visibility: 'public'|'unlisted'|'private', requiresKey?, expiryPreset: '5m'|'15m'|'20m'|'30m'|'1h'|'24h'|'7d'|'30d'|'never', maxAccessCount?, role: 'viewer'|'editor', permissions?, allowComments? }`
-- `listMyShares` / `updateShare` / `revokeShare` / `regenerateShareKey` / `getShareHistory`
-- `listPublicShares` `{}` — Public directory of active, non-expired, non-key shares explicitly marked Public by Owner or Guest uploaders.
-- `accessShare` `{ shareToken, accessKey?, shareSessionToken? }`
-- `verifyShareKey` `{ shareToken, accessKey }`
-- `shareListFolder` / `shareGetFolderArchiveManifest` / `shareDownload` / `sharePreview`
-- `shareUpload` / `shareEditItem` / `shareCreateFolder` / `shareDeleteItem` / `addShareComment`
+### E. Separated Frontend Pages & Host Setup
+- [index.html](file:///d:/AKSBytes/AKSFU/index.html) — Instant Portal page choosing **Personal Workspace** (`personal.html`) or **Guest Sharing** (`guest.html`).
+- [personal.html](file:///d:/AKSBytes/AKSFU/personal.html) — Owner-only Personal Archive (password login, encrypted Vault, Notes, Recycle Bin, Storage Analytics, Tools, Owner Guest Uploads Manager). Never auto-loads Guest content; switching to Guest navigates directly to `guest.html`.
+- [guest.html](file:///d:/AKSBytes/AKSFU/guest.html) — Standalone open Guest Public/Private Sharing page with 6 exact timelines, Public vs Private (`4-digit` numeric token + one-time popup), View vs Edit permissions, and `Enter token number` unlock bar. Zero Personal state or API access.
 
 ### F. Guest Admin, Analytics, Settings, Backup & Productivity (Owner Only)
-- `adminListGuests`, `adminPreviewGuestFile`, `adminDownloadGuestFile`, `adminApproveGuestFile`, `adminRejectGuestFile`, `adminMoveGuestToPersonal`, `adminSetGuestVisibility`, `adminDeleteGuestFile`, `adminRevokeGuestShare`, `adminBlockGuestSession`, `adminUnblockGuestSession`
+- `adminListGuests`, `adminPreviewGuestFile`, `adminDownloadGuestFile`, `adminMoveGuestToPersonal`, `adminSetGuestVisibility`, `adminDeleteGuestFile`, `adminDeleteGuestFolder`
 - `getSettings`, `updateSetting`, `getStorageStats`, `listActivityLogs`
 - `exportBackupMetadata`, `importBackupMetadata`
 - `listProductivity`, `saveProductivityItem`, `updateProductivityItem`, `deleteProductivityItem`
@@ -122,9 +121,10 @@ All requests are sent as `POST` with `Content-Type: text/plain;charset=utf-8` (A
 7. **Deploy Updated Web App**:
    - Click **Deploy → Manage deployments → Edit (pencil icon)** on your existing deployment (or **New deployment → Web app**).
    - Execute as: **Me**, Who has access: **Anyone**.
-   - Click **Deploy**. If you created a new deployment URL instead of updating the existing one, update `API_URL` at the top of `<script>` in [index.html](file:///d:/AKSBytes/AKSFU/index.html).
-8. **First Login**:
-   - Open [index.html](file:///d:/AKSBytes/AKSFU/index.html), unlock with your existing password (`changeme` if unchanged), and set a strong login password + Vault PIN & recovery question in **Settings**.
+   - Click **Deploy**. If you created a new deployment URL instead of updating the existing one, update `API_URL` at the top of `<script>` in both [personal.html](file:///d:/AKSBytes/AKSFU/personal.html) and [guest.html](file:///d:/AKSBytes/AKSFU/guest.html).
+8. **Host & Open**:
+   - Host [index.html](file:///d:/AKSBytes/AKSFU/index.html), [personal.html](file:///d:/AKSBytes/AKSFU/personal.html), and [guest.html](file:///d:/AKSBytes/AKSFU/guest.html) together in the same folder/site root.
+   - Open [index.html](file:///d:/AKSBytes/AKSFU/index.html) → choose **Personal Workspace** ([personal.html](file:///d:/AKSBytes/AKSFU/personal.html)) to unlock with your owner password, or choose **Guest Sharing** ([guest.html](file:///d:/AKSBytes/AKSFU/guest.html)).
 
 ---
 
@@ -142,9 +142,11 @@ All requests are sent as `POST` with `Content-Type: text/plain;charset=utf-8` (A
 - [ ] **Auth & Security:** Confirm unauthenticated `POST` calls to `list`, `download`, `delete`, `setPassword`, `adminListGuests` return `AUTH_REQUIRED`; verify brute-force rate limit triggers after 8 bad logins; verify `logout` invalidates `sessionToken`.
 - [ ] **Vault Security & Encryption:** Confirm `list` returns zero Vault items while Vault is locked; unlock with PIN; upload an encrypted Vault file & note; verify ciphertext stored in Drive; confirm inactivity auto-lock fires and blocks Vault access.
 - [ ] **Folders & Files:** Create nested subfolders, customize color/icon, move folder (verify cycle blocked), copy folder, upload folder via directory picker, test duplicate policy (`skip`, `replace`, `rename`), bulk move/download ZIP/trash, delete folder confirmation counts nested items.
-- [ ] **Guest Isolation:** Open Guest Workspace without login; upload files, create folder & note, generate share link; open a second Guest session and verify neither guest can access the other's files or Personal files (`FORBIDDEN`).
-- [ ] **Sharing & Expiry:** Create Public share (7d) & Private share with Access Key (`5m`); verify Private share does not appear in `listPublicShares`; test wrong key rate limiting; test Editor permissions (upload/rename/edit vs delete disabled); test `runScheduledCleanup()` expires link without deleting owner's original file.
-- [ ] **Guest Admin:** In Personal Workspace → Guest Administration, preview, approve, move guest file to Personal, block abusive session, and verify blocked guest cannot upload or access.
+- [ ] **Page Separation & Zero Flash:** Open `index.html` → click Personal → unlock `personal.html`; click Guest → verify `guest.html` loads directly with zero Personal files ever appearing.
+- [ ] **Guest Upload & Timelines:** Verify exact 6 timelines (`5m`, `10m`, `1h`, `24h`, `7d`, `1M`), `Document/Guest` Drive folder creation, and metadata saved only inside `GuestFiles` / `GuestFolders` Google Sheets.
+- [ ] **Public vs Private Token & View vs Edit:** Upload `Public + View Only` (verify everyone sees & downloads, nobody can edit/delete); upload `Private + Editable` folder/file (verify instant 4-digit token + Copy + One-Time popup, hidden from Public list, revealed only via `Enter token number`, Editable works and View-Only returns `403`).
+- [ ] **Auto Permanent Expiry Purge:** Verify expired Guest items are permanently deleted from both Drive and `GuestFiles`/`GuestFolders` on cleanup/access without affecting Personal files.
+- [ ] **Owner Guest Moderation:** In `personal.html` → Guest Uploads Manager, preview, move Guest file/folder to Personal, or delete guest uploads cleanly.
 - [ ] **Notes & Tools:** Test Markdown toolbar, split preview, checklists, autosave, version restore, `.txt`/`.pdf` export, Image resize/compress/convert, Scanner, PDF Merge/Split/Rotate.
 - [ ] **Backup & Restore:** Export metadata JSON & full ZIP; restore backup and verify duplicate detection skips existing records.
 

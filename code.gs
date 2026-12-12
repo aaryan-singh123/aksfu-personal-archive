@@ -8,7 +8,7 @@ const CONFIG = {
   DOCUMENT_FOLDER_ID: '1Ec0_7WjA-gSmvZannIp5VSzeIkY3bak3', // Existing AKSFU/Document folder ID
   LEGACY_FILES_SHEET: 'aks_database',
   LEGACY_SETTINGS_SHEET: 'Settings',
-  SCHEMA_VERSION: '3.0.0',
+  SCHEMA_VERSION: '3.1.0',
   OWNER_ID: 'owner_1',
   TRASH_RETENTION_DAYS: 30,
   SESSION_TTL_HOURS: 12,
@@ -18,15 +18,24 @@ const CONFIG = {
   HASH_ITERATIONS: 25,
   MAX_PERSONAL_UPLOAD_BYTES: 15 * 1024 * 1024, // 15 MB (safe under GAS 50MB payload & 6-min execution limit)
   MAX_GUEST_FILE_BYTES: 5 * 1024 * 1024,       // 5 MB per guest file
-  MAX_GUEST_FILES: 20,                         // Max active files per guest session
-  MAX_GUEST_TOTAL_BYTES: 25 * 1024 * 1024,     // 25 MB total per guest session
+  MAX_GUEST_FILES: 200,
+  MAX_GUEST_TOTAL_BYTES: 250 * 1024 * 1024,
   MAX_INLINE_TRANSFER_BYTES: 18 * 1024 * 1024, // Max single-response base64 download/preview
   MAX_FOLDER_COPY_ITEMS: 50,                   // Guard against GAS timeout on huge recursive folder copies
   RATE_LIMIT_WINDOW_SEC: 900,                  // 15 minutes
   LOGIN_MAX_ATTEMPTS: 8,
   VAULT_MAX_ATTEMPTS: 5,
   KEY_MAX_ATTEMPTS: 10,
+  GUEST_TOKEN_MAX_ATTEMPTS: 10,
   GUEST_CREATE_MAX_PER_WINDOW: 30,
+  GUEST_TIMELINES_MS: {
+    '5m': 5 * 60 * 1000,
+    '10m': 10 * 60 * 1000,
+    '1h': 60 * 60 * 1000,
+    '24h': 24 * 60 * 60 * 1000,
+    '7d': 7 * 24 * 60 * 60 * 1000,
+    '1M': 30 * 24 * 60 * 60 * 1000
+  },
   BLOCKED_GUEST_EXTENSIONS: [
     'exe', 'bat', 'cmd', 'sh', 'ps1', 'vbs', 'vbe', 'js', 'jse', 'wsf',
     'wsh', 'msi', 'msp', 'dll', 'scr', 'hta', 'com', 'pif', 'lnk', 'cpl', 'reg'
@@ -52,6 +61,8 @@ const SHEETS = {
   USERS: 'Users',
   FILES: 'Files',
   FOLDERS: 'Folders',
+  GUEST_FILES: 'GuestFiles',
+  GUEST_FOLDERS: 'GuestFolders',
   SHARES: 'Shares',
   ACCESS_KEYS: 'AccessKeys',
   PERMISSIONS: 'Permissions',
@@ -85,6 +96,17 @@ const SCHEMA_DEFINITIONS = {
     'FolderID', 'OwnerID', 'WorkspaceType', 'ParentFolderID', 'FolderName',
     'Description', 'Color', 'Icon', 'Visibility', 'IsVault', 'IsTrash',
     'TrashDate', 'GuestStatus', 'CreatedAt', 'UpdatedAt'
+  ],
+  GuestFiles: [
+    'FileID', 'DriveFileID', 'ParentFolderID', 'FileName', 'OriginalFileName',
+    'Description', 'Tags', 'Category', 'MimeType', 'FileSizeBytes', 'FileSize',
+    'NoteContent', 'Visibility', 'AccessMode', 'TokenHash', 'BatchId',
+    'TimelineKey', 'ExpiresAt', 'CreatedAt', 'UpdatedAt'
+  ],
+  GuestFolders: [
+    'FolderID', 'DriveFolderID', 'ParentFolderID', 'FolderName', 'Description',
+    'Tags', 'Color', 'Icon', 'Visibility', 'AccessMode', 'TokenHash', 'BatchId',
+    'TimelineKey', 'ExpiresAt', 'CreatedAt', 'UpdatedAt'
   ],
   Shares: [
     'ShareID', 'ShareToken', 'ResourceID', 'ResourceType', 'OwnerID',
@@ -156,6 +178,9 @@ function invalidateTableCache_(sheetName) {
   if (sheetName === SHEETS.SHARES || sheetName === SHEETS.PERMISSIONS ||
       sheetName === SHEETS.FILES || sheetName === SHEETS.FOLDERS) {
     try { CacheService.getScriptCache().remove('pub_shares_v3'); } catch (e) {}
+  }
+  if (sheetName === SHEETS.GUEST_FILES || sheetName === SHEETS.GUEST_FOLDERS) {
+    try { CacheService.getScriptCache().remove('pub_guest_root_v3'); } catch (e) {}
   }
 }
 
@@ -297,15 +322,13 @@ function dispatchAction_(action, body) {
     case 'addShareComment':
       return handleAddShareComment_(body);
 
-    // --- Guest Workspace (Guest Session Authenticated) ---
-    case 'createGuestSession':
-      return handleCreateGuestSession_(body);
-    case 'recoverGuestSession':
-      return handleRecoverGuestSession_(body);
-    case 'guestGetSessionInfo':
-      return handleGuestGetSessionInfo_(body);
+    // --- Guest Workspace (Public / Private 4-Digit Token Sharing — No Login Required) ---
+    case 'guestReserveToken':
+      return handleGuestReserveToken_(body);
     case 'guestList':
       return handleGuestList_(body);
+    case 'guestUnlockByToken':
+      return handleGuestUnlockByToken_(body);
     case 'guestUpload':
       return handleGuestUpload_(body);
     case 'guestDownload':
@@ -316,44 +339,26 @@ function dispatchAction_(action, body) {
     case 'guestRenameFolder':
     case 'guestUpdateFolder':
       return handleGuestUpdateFolder_(body);
-    case 'guestMoveFolder':
-      return handleGuestMoveFolder_(body);
     case 'guestDeleteFolder':
       return handleGuestDeleteFolder_(body);
-    case 'guestRestoreFolder':
-      return handleGuestRestoreFolder_(body);
     case 'guestSaveNote':
       return handleGuestSaveNote_(body);
     case 'guestUpdateNote':
       return handleGuestUpdateNote_(body);
     case 'guestUpdate':
       return handleGuestUpdateFile_(body);
-    case 'guestMoveFile':
-      return handleGuestMoveFile_(body);
-    case 'guestCopyFile':
-      return handleGuestCopyFile_(body);
-    case 'guestTrashFile':
-      return handleGuestTrashFile_(body);
-    case 'guestRestoreFile':
-      return handleGuestRestoreFile_(body);
     case 'guestDeleteFile':
       return handleGuestDeleteFile_(body);
-    case 'guestBulkTrash':
-      return handleGuestBulkTrash_(body);
     case 'guestBulkDelete':
       return handleGuestBulkDelete_(body);
     case 'guestGetFolderArchiveManifest':
       return handleGuestGetFolderArchiveManifest_(body);
-    case 'guestCreateShare':
-      return handleGuestCreateShare_(body);
-    case 'guestUpdateShare':
-      return handleGuestUpdateShare_(body);
-    case 'guestRegenerateShareKey':
-      return handleGuestRegenerateShareKey_(body);
-    case 'guestRevokeShare':
-      return handleGuestRevokeShare_(body);
-    case 'guestListShares':
-      return handleGuestListShares_(body);
+    // Compatibility stubs if old client calls session actions
+    case 'createGuestSession':
+      return { success: true, guestId: 'public_guest', expiresAt: new Date(Date.now() + 24 * 3600000).toISOString() };
+    case 'recoverGuestSession':
+    case 'guestGetSessionInfo':
+      return { success: true, guestId: 'public_guest', status: 'active' };
 
     // --- Personal Workspace (Owner Authenticated) ---
     case 'list':
@@ -488,6 +493,8 @@ function dispatchAction_(action, body) {
       return handleAdminSetGuestVisibility_(body);
     case 'adminDeleteGuestFile':
       return handleAdminDeleteGuestFile_(body);
+    case 'adminDeleteGuestFolder':
+      return handleAdminDeleteGuestFolder_(body);
     case 'adminRevokeGuestShare':
       return handleAdminRevokeGuestShare_(body);
     case 'adminBlockGuestSession':
@@ -902,7 +909,39 @@ function getOrCreateAppSubfolder_(name, propKey) {
 }
 
 function getGuestRootFolder_() {
-  return getOrCreateAppSubfolder_('AKSFU_Guest_Uploads', 'AKSFU_GUEST_FOLDER_ID');
+  const props = PropertiesService.getScriptProperties();
+  const savedId = props.getProperty('AKSFU_GUEST_DOC_SUBFOLDER_ID');
+  if (savedId) {
+    try {
+      const f = DriveApp.getFolderById(savedId);
+      if (!f.isTrashed()) return f;
+    } catch (e) {}
+  }
+  const docFolder = DriveApp.getFolderById(getDocumentFolderId_());
+  const existing = docFolder.getFoldersByName('Guest');
+  let guestFolder;
+  if (existing.hasNext()) {
+    guestFolder = existing.next();
+  } else {
+    guestFolder = docFolder.createFolder('Guest');
+    try { guestFolder.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE); } catch (e) {}
+  }
+  props.setProperty('AKSFU_GUEST_DOC_SUBFOLDER_ID', guestFolder.getId());
+  return guestFolder;
+}
+
+function deleteDriveItemPermanently_(driveId, isFolder) {
+  if (!driveId) return;
+  try {
+    if (typeof Drive !== 'undefined' && Drive.Files && Drive.Files.remove) {
+      Drive.Files.remove(driveId);
+      return;
+    }
+  } catch (e) {}
+  try {
+    if (isFolder) DriveApp.getFolderById(driveId).setTrashed(true);
+    else DriveApp.getFileById(driveId).setTrashed(true);
+  } catch (e) {}
 }
 
 function getBackupFolder_() {
@@ -989,6 +1028,10 @@ function initializeDatabase() {
     ensureAllSheets_(true);
     ensureBootstrapOwner_();
     ensureDefaultSettings_();
+    try {
+      const gf = getGuestRootFolder_();
+      setSettingValue_('guestDriveFolderId', gf.getId(), 'guest');
+    } catch (e) {}
     logActivity_('system', 'system', 'init_db', '', 'system', 'Database', 'Initialized schema v' + CONFIG.SCHEMA_VERSION, 'personal');
     return { success: true, version: CONFIG.SCHEMA_VERSION };
   });
@@ -1227,6 +1270,77 @@ function migrateDatabase() {
         migratedNotes++;
       }
     });
+
+    // 7. Ensure dedicated Document/Guest Drive folder exists & migrate any legacy WorkspaceType='guest' rows into GuestFiles/GuestFolders
+    try {
+      const gf = getGuestRootFolder_();
+      setSettingValue_('guestDriveFolderId', gf.getId(), 'guest');
+    } catch (e) {}
+
+    const guestFilesTbl = readTable_(SHEETS.GUEST_FILES);
+    const guestFoldersTbl = readTable_(SHEETS.GUEST_FOLDERS);
+    const existingGfIds = new Set(guestFilesTbl.rows.map(function(r) { return r.FileID; }));
+    const existingGfldIds = new Set(guestFoldersTbl.rows.map(function(r) { return r.FolderID; }));
+    const legacyGuestFolderRowsToDel = [];
+    const legacyGuestFileRowsToDel = [];
+    const oldFoldersTbl = readTable_(SHEETS.FOLDERS);
+    oldFoldersTbl.rows.forEach(function(fr) {
+      if (fr.WorkspaceType === 'guest') {
+        if (!existingGfldIds.has(fr.FolderID)) {
+          appendRowObj_(SHEETS.GUEST_FOLDERS, {
+            FolderID: fr.FolderID,
+            DriveFolderID: '',
+            ParentFolderID: fr.ParentFolderID || 'root',
+            FolderName: fr.FolderName || 'Guest Folder',
+            Description: fr.Description || '',
+            Tags: '',
+            Color: fr.Color || '#2F5233',
+            Icon: fr.Icon || 'folder',
+            Visibility: fr.Visibility === 'private' ? 'private' : 'public',
+            AccessMode: 'view',
+            TokenHash: '',
+            BatchId: '',
+            TimelineKey: '24h',
+            ExpiresAt: new Date(Date.now() + 24 * 3600000).toISOString(),
+            CreatedAt: fr.CreatedAt || now,
+            UpdatedAt: fr.UpdatedAt || now
+          });
+        }
+        legacyGuestFolderRowsToDel.push(fr._rowIndex);
+      }
+    });
+    const refreshedFilesTbl = readTable_(SHEETS.FILES);
+    refreshedFilesTbl.rows.forEach(function(r) {
+      if (r.WorkspaceType === 'guest') {
+        if (!existingGfIds.has(r.FileID)) {
+          appendRowObj_(SHEETS.GUEST_FILES, {
+            FileID: r.FileID,
+            DriveFileID: r.DriveFileID || '',
+            ParentFolderID: r.ParentFolderID || 'root',
+            FileName: r.FileName || 'Untitled',
+            OriginalFileName: r.OriginalFileName || r.FileName || 'Untitled',
+            Description: r.Description || '',
+            Tags: r.Tags || '',
+            Category: r.Category || 'Other',
+            MimeType: r.MimeType || 'application/octet-stream',
+            FileSizeBytes: r.FileSizeBytes || '0',
+            FileSize: r.FileSize || '0 B',
+            NoteContent: r.NoteContent || '',
+            Visibility: r.Visibility === 'private' ? 'private' : 'public',
+            AccessMode: 'view',
+            TokenHash: '',
+            BatchId: '',
+            TimelineKey: '24h',
+            ExpiresAt: new Date(Date.now() + 24 * 3600000).toISOString(),
+            CreatedAt: r.CreatedAt || now,
+            UpdatedAt: r.UpdatedAt || now
+          });
+        }
+        legacyGuestFileRowsToDel.push(r._rowIndex);
+      }
+    });
+    deleteRowIndices_(refreshedFilesTbl.sheet, legacyGuestFileRowsToDel);
+    deleteRowIndices_(oldFoldersTbl.sheet, legacyGuestFolderRowsToDel);
 
     logActivity_(
       'system', 'system', 'migrate', '', 'system', 'Migration v3.0',
@@ -3129,507 +3243,869 @@ function handleRestoreVersion_(body) {
 }
 
 // ============================================================================
-//  GUEST WORKSPACE (ISOLATED BY SERVER-VALIDATED GUEST SESSION)
+//  GUEST WORKSPACE (OPEN PUBLIC & 4-DIGIT TOKEN PRIVATE SHARING)
 // ============================================================================
 
-function requireGuestAuth_(body) {
-  const token = body && body.guestToken ? String(body.guestToken) : '';
-  if (!token) {
-    throw makeError_('GUEST_AUTH_REQUIRED', 'Guest session token required.');
+function isOwnerSessionValid_(body) {
+  if (!body || !body.sessionToken) return false;
+  try {
+    const users = readTable_(SHEETS.USERS);
+    const owner = findOneInTable_(users, 'UserID', CONFIG.OWNER_ID);
+    if (!owner || !owner.SessionTokenHash || !owner.SessionExpiresAt) return false;
+    if (new Date(owner.SessionExpiresAt).getTime() <= Date.now()) return false;
+    return constantTimeEquals_(hashToken_(String(body.sessionToken)), owner.SessionTokenHash);
+  } catch (e) {
+    return false;
   }
-  const tbl = readTable_(SHEETS.GUEST_SESSIONS);
-  const incomingHash = hashToken_(token);
-  let session = null;
-  for (let i = 0; i < tbl.rows.length; i++) {
-    if (constantTimeEquals_(incomingHash, tbl.rows[i].TokenHash)) {
-      session = tbl.rows[i];
-      break;
-    }
-  }
-  if (!session) {
-    throw makeError_('GUEST_AUTH_REQUIRED', 'Guest session not found or expired.');
-  }
-  if (session.Status === 'blocked') {
-    throw makeError_('SESSION_BLOCKED', 'This guest session was blocked: ' + (session.BlockedReason || 'policy violation'));
-  }
-  if (session.Status === 'expired' || (session.ExpiresAt && new Date(session.ExpiresAt).getTime() <= Date.now())) {
-    if (session.Status !== 'expired') {
-      updateRowObj_(SHEETS.GUEST_SESSIONS, session._rowIndex, tbl.headers, session, { Status: 'expired' });
-    }
-    throw makeError_('GUEST_SESSION_EXPIRED', 'Your guest session has expired. Start a new guest session.');
-  }
-  updateRowObj_(SHEETS.GUEST_SESSIONS, session._rowIndex, tbl.headers, session, {
-    LastActiveAt: new Date().toISOString()
-  });
-  return { guest: session, table: tbl };
 }
 
-function handleCreateGuestSession_(body) {
-  const rl = checkRateLimit_('guest_create', CONFIG.GUEST_CREATE_MAX_PER_WINDOW, CONFIG.RATE_LIMIT_WINDOW_SEC);
-  if (!rl.allowed) {
-    return { error: 'Too many guest sessions created recently. Please wait and try again.', code: 'RATE_LIMITED' };
-  }
-  recordRateFailure_('guest_create', CONFIG.GUEST_CREATE_MAX_PER_WINDOW, CONFIG.RATE_LIMIT_WINDOW_SEC);
-
-  ensureAllSheets_();
-  const guestId = 'gst_' + randomHex_(14);
-  const guestToken = randomHex_(48);
-  const recoveryCode = generateRecoveryCode_('GST');
-  const retentionHours = parseInt(getSettingValue_('guestRetentionHours', String(CONFIG.GUEST_RETENTION_HOURS)), 10) || CONFIG.GUEST_RETENTION_HOURS;
-  const now = new Date();
-  const expiresAt = new Date(now.getTime() + retentionHours * 3600 * 1000).toISOString();
-
-  const created = appendRowObj_(SHEETS.GUEST_SESSIONS, {
-    GuestID: guestId,
-    TokenHash: hashToken_(guestToken),
-    RecoveryCodeHash: hashSecret_(recoveryCode),
-    Label: String(body.label || 'Guest Visitor').slice(0, 60),
-    Status: 'active',
-    FilesCount: '0',
-    StorageBytes: '0',
-    MaxFiles: String(CONFIG.MAX_GUEST_FILES),
-    MaxStorageBytes: String(CONFIG.MAX_GUEST_TOTAL_BYTES),
-    MaxFileSizeBytes: String(CONFIG.MAX_GUEST_FILE_BYTES),
-    RetentionHours: String(retentionHours),
-    ExpiresAt: expiresAt,
-    LastActiveAt: now.toISOString(),
-    CreatedAt: now.toISOString(),
-    BlockedReason: ''
-  });
-
-  logActivity_('guest', guestId, 'guest_create', guestId, 'session', created.Label, 'Expires ' + expiresAt, 'guest');
-
-  return {
-    success: true,
-    guestId: guestId,
-    guestToken: guestToken,
-    recoveryCode: recoveryCode,
-    expiresAt: expiresAt,
-    limits: {
-      maxFiles: CONFIG.MAX_GUEST_FILES,
-      maxStorageBytes: CONFIG.MAX_GUEST_TOTAL_BYTES,
-      maxFileSizeBytes: CONFIG.MAX_GUEST_FILE_BYTES,
-      retentionHours: retentionHours
-    }
-  };
+function computeGuestTokenHash_(digits) {
+  return hashToken_('guest_tok_' + String(digits || '').trim());
 }
 
-function handleRecoverGuestSession_(body) {
-  const rl = checkRateLimit_('guest_recover', 8, CONFIG.RATE_LIMIT_WINDOW_SEC);
-  if (!rl.allowed) {
-    return { error: 'Too many recovery attempts. Wait ' + rl.waitSec + 's.', code: 'RATE_LIMITED' };
+function computeGuestBatchAuth_(batchId) {
+  if (!batchId) return '';
+  return hmacHex_('gbatch|' + String(batchId), getServerSecret_());
+}
+
+function isGuestRowExpired_(row, nowMs) {
+  if (!row || !row.ExpiresAt) return true;
+  const exp = new Date(row.ExpiresAt).getTime();
+  return isNaN(exp) || exp <= nowMs;
+}
+
+function parseGuestTimelineMs_(timelineKey) {
+  const key = String(timelineKey || '').trim();
+  const ms = CONFIG.GUEST_TIMELINES_MS[key];
+  if (!ms) {
+    throw makeError_('BAD_REQUEST', 'Invalid timeline selected. Allowed options: 5m, 10m, 1h, 24h, 7d, 1M.');
   }
-  const guestId = String(body.guestId || '').trim();
-  const code = String(body.recoveryCode || '').trim().toUpperCase();
-  if (!code) {
-    return { error: 'Recovery Code is required.' };
+  return { key: key, ms: ms };
+}
+
+function collectActiveGuestTokenHashes_(filesTbl, foldersTbl, nowMs) {
+  const set = new Set();
+  foldersTbl.rows.forEach(function(r) {
+    if (r.TokenHash && !isGuestRowExpired_(r, nowMs)) set.add(r.TokenHash);
+  });
+  filesTbl.rows.forEach(function(r) {
+    if (r.TokenHash && !isGuestRowExpired_(r, nowMs)) set.add(r.TokenHash);
+  });
+  return set;
+}
+
+function generateUniqueGuestNumericToken_(filesTbl, foldersTbl, nowMs, preferredBatchId) {
+  const activeHashes = collectActiveGuestTokenHashes_(filesTbl, foldersTbl, nowMs);
+  for (let i = 0; i < 250; i++) {
+    const n = (parseInt(randomHex_(8), 16) % 9000) + 1000;
+    const tok = String(n);
+    if (!activeHashes.has(computeGuestTokenHash_(tok))) return tok;
   }
-  const tbl = readTable_(SHEETS.GUEST_SESSIONS);
-  let session = null;
-  if (guestId) {
-    const candidate = findOneInTable_(tbl, 'GuestID', guestId);
-    if (candidate && verifySecret_(code, candidate.RecoveryCodeHash)) session = candidate;
-  } else {
-    for (let i = 0; i < tbl.rows.length; i++) {
-      if (tbl.rows[i].Status === 'active' && verifySecret_(code, tbl.rows[i].RecoveryCodeHash)) {
-        session = tbl.rows[i];
-        break;
+  for (let j = 0; j < 250; j++) {
+    const n5 = (parseInt(randomHex_(8), 16) % 90000) + 10000;
+    const tok5 = String(n5);
+    if (!activeHashes.has(computeGuestTokenHash_(tok5))) return tok5;
+  }
+  return String((parseInt(randomHex_(8), 16) % 90000) + 10000);
+}
+
+function resolvePrivateTokenForCreate_(body, filesTbl, foldersTbl, nowMs) {
+  const reqTok = String(body.requestedToken || '').trim();
+  const batchId = String(body.batchId || '').trim().slice(0, 64);
+  if (/^\d{4,5}$/.test(reqTok)) {
+    const candidateHash = computeGuestTokenHash_(reqTok);
+    let collisionOther = false;
+    foldersTbl.rows.forEach(function(r) {
+      if (!isGuestRowExpired_(r, nowMs) && r.TokenHash === candidateHash) {
+        if (!batchId || r.BatchId !== batchId) collisionOther = true;
+      }
+    });
+    if (!collisionOther) {
+      filesTbl.rows.forEach(function(r) {
+        if (!isGuestRowExpired_(r, nowMs) && r.TokenHash === candidateHash) {
+          if (!batchId || r.BatchId !== batchId) collisionOther = true;
+        }
+      });
+    }
+    if (!collisionOther) {
+      return { tokenNumber: reqTok, tokenHash: candidateHash, batchId: batchId };
+    }
+  }
+  const freshTok = generateUniqueGuestNumericToken_(filesTbl, foldersTbl, nowMs);
+  return { tokenNumber: freshTok, tokenHash: computeGuestTokenHash_(freshTok), batchId: batchId };
+}
+
+function collectGuestSubtreeFolderIds_(folderRows, rootFolderId) {
+  const ids = [rootFolderId];
+  const queue = [rootFolderId];
+  const seen = {};
+  seen[rootFolderId] = true;
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    for (let i = 0; i < folderRows.length; i++) {
+      const f = folderRows[i];
+      if (f.ParentFolderID === cur && !seen[f.FolderID]) {
+        seen[f.FolderID] = true;
+        ids.push(f.FolderID);
+        queue.push(f.FolderID);
       }
     }
   }
-  if (!session) {
-    recordRateFailure_('guest_recover', 8, CONFIG.RATE_LIMIT_WINDOW_SEC);
-    return { error: 'Invalid Guest ID or Recovery Code.' };
-  }
-  if (session.Status === 'blocked') {
-    return { error: 'This guest session is blocked: ' + (session.BlockedReason || 'policy') };
-  }
-  if (session.Status === 'expired' || new Date(session.ExpiresAt).getTime() <= Date.now()) {
-    return { error: 'This guest session has already expired.' };
-  }
-  clearRateLimit_('guest_recover');
-  const freshToken = randomHex_(48);
-  updateRowObj_(SHEETS.GUEST_SESSIONS, session._rowIndex, tbl.headers, session, {
-    TokenHash: hashToken_(freshToken),
-    LastActiveAt: new Date().toISOString()
-  });
-  logActivity_('guest', session.GuestID, 'guest_recover', session.GuestID, 'session', session.Label, 'Recovered session', 'guest');
+  return ids;
+}
+
+function sanitizeGuestFileDto_(row) {
   return {
-    success: true,
-    guestId: session.GuestID,
-    guestToken: freshToken,
-    expiresAt: session.ExpiresAt,
-    limits: {
-      maxFiles: parseInt(session.MaxFiles, 10) || CONFIG.MAX_GUEST_FILES,
-      maxStorageBytes: parseInt(session.MaxStorageBytes, 10) || CONFIG.MAX_GUEST_TOTAL_BYTES,
-      maxFileSizeBytes: parseInt(session.MaxFileSizeBytes, 10) || CONFIG.MAX_GUEST_FILE_BYTES,
-      retentionHours: parseInt(session.RetentionHours, 10) || CONFIG.GUEST_RETENTION_HOURS
-    }
+    FileID: row.FileID,
+    WorkspaceType: 'guest',
+    ParentFolderID: row.ParentFolderID || 'root',
+    FileName: row.FileName,
+    OriginalFileName: row.OriginalFileName || row.FileName,
+    Description: row.Description || '',
+    Tags: row.Tags || '',
+    Category: row.Category || 'Other',
+    MimeType: row.MimeType || 'application/octet-stream',
+    FileSizeBytes: parseInt(row.FileSizeBytes, 10) || 0,
+    FileSize: row.FileSize || formatSizeDisplay_(parseInt(row.FileSizeBytes, 10) || 0),
+    NoteContent: row.NoteContent || '',
+    Visibility: row.Visibility === 'private' ? 'private' : 'public',
+    AccessMode: row.AccessMode === 'edit' ? 'edit' : 'view',
+    CanEdit: row.AccessMode === 'edit',
+    TimelineKey: row.TimelineKey || '',
+    ExpiresAt: row.ExpiresAt || '',
+    CreatedAt: row.CreatedAt || '',
+    UpdatedAt: row.UpdatedAt || row.CreatedAt || '',
+    UploadDate: row.CreatedAt || ''
   };
 }
 
-function recalculateGuestUsage_(guestId) {
-  const filesTbl = readTable_(SHEETS.FILES);
-  let count = 0;
-  let bytes = 0;
-  filesTbl.rows.forEach(function(r) {
-    if (r.WorkspaceType === 'guest' && r.OwnerID === guestId) {
-      count++;
-      bytes += (parseInt(r.FileSizeBytes, 10) || 0);
-    }
+function sanitizeGuestFolderDto_(row) {
+  return {
+    FolderID: row.FolderID,
+    WorkspaceType: 'guest',
+    ParentFolderID: row.ParentFolderID || 'root',
+    FolderName: row.FolderName,
+    Description: row.Description || '',
+    Tags: row.Tags || '',
+    Color: row.Color || '#2F5233',
+    Icon: row.Icon || 'folder',
+    Visibility: row.Visibility === 'private' ? 'private' : 'public',
+    AccessMode: row.AccessMode === 'edit' ? 'edit' : 'view',
+    CanEdit: row.AccessMode === 'edit',
+    TimelineKey: row.TimelineKey || '',
+    ExpiresAt: row.ExpiresAt || '',
+    CreatedAt: row.CreatedAt || '',
+    UpdatedAt: row.UpdatedAt || row.CreatedAt || ''
+  };
+}
+
+function purgeExpiredGuestItems_() {
+  const nowMs = Date.now();
+  const foldersTbl = readTable_(SHEETS.GUEST_FOLDERS);
+  const filesTbl = readTable_(SHEETS.GUEST_FILES);
+
+  const expiredFolderIds = new Set();
+  foldersTbl.rows.forEach(function(fr) {
+    if (isGuestRowExpired_(fr, nowMs)) expiredFolderIds.add(fr.FolderID);
   });
-  const gstTbl = readTable_(SHEETS.GUEST_SESSIONS);
-  const gRow = findOneInTable_(gstTbl, 'GuestID', guestId);
-  if (gRow) {
-    updateRowObj_(SHEETS.GUEST_SESSIONS, gRow._rowIndex, gstTbl.headers, gRow, {
-      FilesCount: String(count),
-      StorageBytes: String(bytes)
+
+  // Cascade expiry to nested subfolders inside expired parent folders
+  let added = true;
+  while (added) {
+    added = false;
+    foldersTbl.rows.forEach(function(fr) {
+      if (!expiredFolderIds.has(fr.FolderID) && fr.ParentFolderID && fr.ParentFolderID !== 'root' && expiredFolderIds.has(fr.ParentFolderID)) {
+        expiredFolderIds.add(fr.FolderID);
+        added = true;
+      }
     });
   }
-  return { count: count, bytes: bytes };
+
+  const fileRowIndices = [];
+  let purgedFiles = 0;
+  filesTbl.rows.forEach(function(r) {
+    if (isGuestRowExpired_(r, nowMs) || (r.ParentFolderID && r.ParentFolderID !== 'root' && expiredFolderIds.has(r.ParentFolderID))) {
+      if (r.DriveFileID) deleteDriveItemPermanently_(r.DriveFileID, false);
+      fileRowIndices.push(r._rowIndex);
+      purgedFiles++;
+    }
+  });
+
+  const folderRowIndices = [];
+  const expiredDriveFolderIds = [];
+  foldersTbl.rows.forEach(function(fr) {
+    if (expiredFolderIds.has(fr.FolderID)) {
+      if (fr.DriveFolderID) expiredDriveFolderIds.push(fr.DriveFolderID);
+      folderRowIndices.push(fr._rowIndex);
+    }
+  });
+  // Delete children folders bottom-up before parent folder
+  expiredDriveFolderIds.slice().reverse().forEach(function(dId) {
+    deleteDriveItemPermanently_(dId, true);
+  });
+
+  if (fileRowIndices.length) deleteRowIndices_(filesTbl.sheet, fileRowIndices);
+  if (folderRowIndices.length) deleteRowIndices_(foldersTbl.sheet, folderRowIndices);
+
+  if (purgedFiles || folderRowIndices.length) {
+    try { CacheService.getScriptCache().remove('pub_guest_root_v3'); } catch (e) {}
+    logActivity_('system', 'guest_cleanup', 'guest_purge_expired', '', 'guest', 'Expired Guest Purge', 'files=' + purgedFiles + ', folders=' + folderRowIndices.length, 'guest');
+  }
+  return { purgedFiles: purgedFiles, purgedFolders: folderRowIndices.length };
 }
 
-function handleGuestGetSessionInfo_(body) {
-  const ctx = requireGuestAuth_(body);
-  const usage = recalculateGuestUsage_(ctx.guest.GuestID);
-  return {
-    success: true,
-    guestId: ctx.guest.GuestID,
-    label: ctx.guest.Label,
-    status: ctx.guest.Status,
-    expiresAt: ctx.guest.ExpiresAt,
-    filesCount: usage.count,
-    storageBytes: usage.bytes,
-    limits: {
-      maxFiles: parseInt(ctx.guest.MaxFiles, 10) || CONFIG.MAX_GUEST_FILES,
-      maxStorageBytes: parseInt(ctx.guest.MaxStorageBytes, 10) || CONFIG.MAX_GUEST_TOTAL_BYTES,
-      maxFileSizeBytes: parseInt(ctx.guest.MaxFileSizeBytes, 10) || CONFIG.MAX_GUEST_FILE_BYTES,
-      retentionHours: parseInt(ctx.guest.RetentionHours, 10) || CONFIG.GUEST_RETENTION_HOURS
+function purgeExpiredGuestItemsIfAny_() {
+  const nowMs = Date.now();
+  const foldersTbl = readTable_(SHEETS.GUEST_FOLDERS);
+  const filesTbl = readTable_(SHEETS.GUEST_FILES);
+  const hasExpiredFolder = foldersTbl.rows.some(function(fr) { return isGuestRowExpired_(fr, nowMs); });
+  const hasExpiredFile = filesTbl.rows.some(function(r) { return isGuestRowExpired_(r, nowMs); });
+  if (!hasExpiredFolder && !hasExpiredFile) return { purgedFiles: 0, purgedFolders: 0 };
+  return withScriptLock_(function() {
+    return purgeExpiredGuestItems_();
+  });
+}
+
+function resolveGuestTokenAuthorized_(row, body) {
+  if (!row) throw makeError_('NOT_FOUND', 'Guest item not found or expired.');
+  if (isGuestRowExpired_(row, Date.now())) {
+    purgeExpiredGuestItemsIfAny_();
+    throw makeError_('EXPIRED', 'This item has expired and was permanently deleted.');
+  }
+  if (row.Visibility !== 'private') return true;
+  if (isOwnerSessionValid_(body)) return true;
+  const rawTok = String((body && (body.accessToken || body.token)) || '').trim();
+  if (!rawTok || !constantTimeEquals_(row.TokenHash, computeGuestTokenHash_(rawTok))) {
+    throw makeError_('PRIVATE_TOKEN_REQUIRED', 'Valid 4-digit private token is required to access this item.');
+  }
+  return true;
+}
+
+function verifyGuestWriteAllowed_(row, body, allowBatchCreate) {
+  resolveGuestTokenAuthorized_(row, body);
+  if (isOwnerSessionValid_(body)) return true;
+  if (allowBatchCreate && body && body.batchId && row.BatchId && String(body.batchId) === row.BatchId) {
+    const expectedBatchAuth = computeGuestBatchAuth_(row.BatchId);
+    if (expectedBatchAuth && constantTimeEquals_(String(body.batchAuth || ''), expectedBatchAuth)) {
+      return true;
     }
-  };
+  }
+  if (row.AccessMode === 'edit') return true;
+  throw makeError_('FORBIDDEN', 'This item is set to View-Only and cannot be edited or deleted.');
+}
+
+function resolveTargetGuestDriveFolder_(foldersTbl, parentFolderId) {
+  if (!parentFolderId || parentFolderId === 'root') {
+    return getGuestRootFolder_();
+  }
+  const parent = findOneInTable_(foldersTbl, 'FolderID', parentFolderId);
+  if (parent && parent.DriveFolderID) {
+    try {
+      const df = DriveApp.getFolderById(parent.DriveFolderID);
+      if (!df.isTrashed()) return df;
+    } catch (e) {}
+  }
+  return getGuestRootFolder_();
+}
+
+function handleGuestReserveToken_(body) {
+  purgeExpiredGuestItemsIfAny_();
+  const nowMs = Date.now();
+  const foldersTbl = readTable_(SHEETS.GUEST_FOLDERS);
+  const filesTbl = readTable_(SHEETS.GUEST_FILES);
+  const tok = generateUniqueGuestNumericToken_(filesTbl, foldersTbl, nowMs);
+  return { success: true, token: tok };
 }
 
 function handleGuestList_(body) {
-  const ctx = requireGuestAuth_(body);
-  const res = listWorkspaceItems_('guest', ctx.guest.GuestID, false);
-  let totalBytes = 0;
-  res.files.forEach(function(f) { totalBytes += (Number(f.FileSizeBytes) || 0); });
-  res.session = {
-    guestId: ctx.guest.GuestID,
-    expiresAt: ctx.guest.ExpiresAt,
-    filesCount: res.files.length,
-    storageBytes: totalBytes,
-    maxFiles: parseInt(ctx.guest.MaxFiles, 10) || CONFIG.MAX_GUEST_FILES,
-    maxStorageBytes: parseInt(ctx.guest.MaxStorageBytes, 10) || CONFIG.MAX_GUEST_TOTAL_BYTES,
-    maxFileSizeBytes: parseInt(ctx.guest.MaxFileSizeBytes, 10) || CONFIG.MAX_GUEST_FILE_BYTES
+  purgeExpiredGuestItemsIfAny_();
+  const parentFolderId = String((body && body.parentFolderId) || 'root').trim() || 'root';
+  const nowMs = Date.now();
+
+  if (parentFolderId === 'root') {
+    try {
+      const cached = CacheService.getScriptCache().get('pub_guest_root_v3');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        // Double check nothing in cache has expired right now
+        const stillFresh = !(parsed.files || []).some(function(f) { return isGuestRowExpired_(f, nowMs); }) &&
+                           !(parsed.folders || []).some(function(fl) { return isGuestRowExpired_(fl, nowMs); });
+        if (stillFresh) return parsed;
+      }
+    } catch (e) {}
+
+    const foldersTbl = readTable_(SHEETS.GUEST_FOLDERS);
+    const filesTbl = readTable_(SHEETS.GUEST_FILES);
+
+    const folders = foldersTbl.rows.filter(function(fl) {
+      return (fl.ParentFolderID || 'root') === 'root' && fl.Visibility !== 'private' && !isGuestRowExpired_(fl, nowMs);
+    }).map(sanitizeGuestFolderDto_);
+
+    const files = filesTbl.rows.filter(function(f) {
+      return (f.ParentFolderID || 'root') === 'root' && f.Visibility !== 'private' && !isGuestRowExpired_(f, nowMs);
+    }).sort(function(a, b) {
+      return new Date(b.CreatedAt) - new Date(a.CreatedAt);
+    }).map(sanitizeGuestFileDto_);
+
+    const payload = { success: true, parentFolderId: 'root', folders: folders, files: files, breadcrumbs: [] };
+    try { CacheService.getScriptCache().put('pub_guest_root_v3', JSON.stringify(payload), 15); } catch (e) {}
+    return payload;
+  }
+
+  const foldersTbl = readTable_(SHEETS.GUEST_FOLDERS);
+  const filesTbl = readTable_(SHEETS.GUEST_FILES);
+  const parentFolder = findOneInTable_(foldersTbl, 'FolderID', parentFolderId);
+  if (!parentFolder || isGuestRowExpired_(parentFolder, nowMs)) {
+    throw makeError_('NOT_FOUND', 'Folder not found or expired.');
+  }
+  resolveGuestTokenAuthorized_(parentFolder, body);
+
+  // Build breadcrumbs within Guest tree
+  const byId = {};
+  foldersTbl.rows.forEach(function(fl) { byId[fl.FolderID] = fl; });
+  const breadcrumbs = [];
+  let cur = parentFolder;
+  let guard = 0;
+  while (cur && guard < 40) {
+    breadcrumbs.unshift({ FolderID: cur.FolderID, FolderName: cur.FolderName });
+    cur = (cur.ParentFolderID && cur.ParentFolderID !== 'root') ? byId[cur.ParentFolderID] : null;
+    guard++;
+  }
+
+  const childFolders = foldersTbl.rows.filter(function(fl) {
+    return fl.ParentFolderID === parentFolderId && !isGuestRowExpired_(fl, nowMs) &&
+           (fl.Visibility !== 'private' || isOwnerSessionValid_(body) ||
+            (parentFolder.Visibility === 'private' && fl.TokenHash === parentFolder.TokenHash));
+  }).map(sanitizeGuestFolderDto_);
+
+  const childFiles = filesTbl.rows.filter(function(f) {
+    return f.ParentFolderID === parentFolderId && !isGuestRowExpired_(f, nowMs) &&
+           (f.Visibility !== 'private' || isOwnerSessionValid_(body) ||
+            (parentFolder.Visibility === 'private' && f.TokenHash === parentFolder.TokenHash));
+  }).sort(function(a, b) {
+    return new Date(b.CreatedAt) - new Date(a.CreatedAt);
+  }).map(sanitizeGuestFileDto_);
+
+  return {
+    success: true,
+    parentFolderId: parentFolderId,
+    folder: sanitizeGuestFolderDto_(parentFolder),
+    breadcrumbs: breadcrumbs,
+    folders: childFolders,
+    files: childFiles
   };
-  return res;
 }
 
-function getGuestOwnedFileOrThrow_(fileId, guestId) {
-  const filesTbl = readTable_(SHEETS.FILES);
-  const row = findOneInTable_(filesTbl, 'FileID', fileId);
-  if (!row || row.WorkspaceType !== 'guest' || row.OwnerID !== guestId) {
-    throw makeError_('FORBIDDEN', 'File not found in your guest session.');
+function handleGuestUnlockByToken_(body) {
+  purgeExpiredGuestItemsIfAny_();
+  const token = String((body && body.token) || '').trim();
+  const clientBucket = 'gtok_' + String((body && body.clientId) || 'anon').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24);
+  const rlClient = checkRateLimit_(clientBucket, CONFIG.GUEST_TOKEN_MAX_ATTEMPTS, 300);
+  if (!rlClient.allowed) {
+    throw makeError_('RATE_LIMITED', 'Too many wrong token attempts. Please wait ' + rlClient.waitSec + 's.');
   }
-  return { row: row, table: filesTbl };
+  const rlGlobal = checkRateLimit_('gtok_global', 60, 120);
+  if (!rlGlobal.allowed) {
+    throw makeError_('RATE_LIMITED', 'Rate limit active. Please wait a moment and try again.');
+  }
+
+  if (!/^\d{4,5}$/.test(token)) {
+    recordRateFailure_(clientBucket, CONFIG.GUEST_TOKEN_MAX_ATTEMPTS, 300);
+    recordRateFailure_('gtok_global', 60, 120);
+    throw makeError_('INVALID_TOKEN', 'Enter a valid 4-digit token number.');
+  }
+
+  const targetHash = computeGuestTokenHash_(token);
+  const nowMs = Date.now();
+  const foldersTbl = readTable_(SHEETS.GUEST_FOLDERS);
+  const filesTbl = readTable_(SHEETS.GUEST_FILES);
+
+  const matchedFolders = foldersTbl.rows.filter(function(fl) {
+    return fl.Visibility === 'private' && !isGuestRowExpired_(fl, nowMs) && constantTimeEquals_(fl.TokenHash, targetHash);
+  });
+  const matchedFolderIdSet = new Set(matchedFolders.map(function(fl) { return fl.FolderID; }));
+
+  // Top-most unlocked folders (hide nested subfolders on landing unlock; user opens parent folder to see them)
+  const topFolders = matchedFolders.filter(function(fl) {
+    return !matchedFolderIdSet.has(fl.ParentFolderID);
+  }).map(sanitizeGuestFolderDto_);
+
+  // Unlocked files whose parent folder is NOT already represented in matchedFolders
+  const topFiles = filesTbl.rows.filter(function(f) {
+    return f.Visibility === 'private' && !isGuestRowExpired_(f, nowMs) &&
+           constantTimeEquals_(f.TokenHash, targetHash) && !matchedFolderIdSet.has(f.ParentFolderID);
+  }).map(sanitizeGuestFileDto_);
+
+  if (topFolders.length === 0 && topFiles.length === 0) {
+    recordRateFailure_(clientBucket, CONFIG.GUEST_TOKEN_MAX_ATTEMPTS, 300);
+    recordRateFailure_('gtok_global', 60, 120);
+    throw makeError_('INVALID_TOKEN', 'Invalid or expired token number.');
+  }
+
+  clearRateLimit_(clientBucket);
+  return {
+    success: true,
+    tokenNumber: token,
+    folders: topFolders,
+    files: topFiles
+  };
 }
 
 function handleGuestUpload_(body) {
-  const ctx = requireGuestAuth_(body);
-  const usage = recalculateGuestUsage_(ctx.guest.GuestID);
-  const maxFiles = parseInt(ctx.guest.MaxFiles, 10) || CONFIG.MAX_GUEST_FILES;
-  const maxTotal = parseInt(ctx.guest.MaxStorageBytes, 10) || CONFIG.MAX_GUEST_TOTAL_BYTES;
-  if (usage.count >= maxFiles) {
-    throw makeError_('QUOTA_EXCEEDED', 'Guest file limit reached (' + maxFiles + ' files max). Delete unused files first.');
-  }
-  const approxBytes = body.fileData ? Math.floor(String(body.fileData).length * 0.75) : 0;
-  if (usage.bytes + approxBytes > maxTotal) {
-    throw makeError_('QUOTA_EXCEEDED', 'Guest storage quota (' + formatSizeDisplay_(maxTotal) + ') exceeded.');
-  }
+  return withScriptLock_(function() {
+    purgeExpiredGuestItems_();
+    if (!body || !body.fileData) {
+      throw makeError_('BAD_REQUEST', 'No file data provided.');
+    }
+    const base64Str = String(body.fileData);
+    const approxBytes = Math.floor(base64Str.length * 0.75);
+    const origName = String(body.originalFileName || body.fileName || 'guest_upload');
+    const mimeType = String(body.mimeType || 'application/octet-stream');
+    validateGuestFileSafety_(origName, mimeType, approxBytes);
 
-  const rootGuest = getGuestRootFolder_();
-  let sessionFolder;
-  const sub = rootGuest.getFoldersByName(ctx.guest.GuestID);
-  sessionFolder = sub.hasNext() ? sub.next() : rootGuest.createFolder(ctx.guest.GuestID);
+    const bytes = Utilities.base64Decode(base64Str);
+    const actualBytes = bytes.length;
+    validateGuestFileSafety_(origName, mimeType, actualBytes);
 
-  const res = performUpload_({
-    workspaceType: 'guest',
-    ownerId: ctx.guest.GuestID,
-    actorType: 'guest',
-    driveFolder: sessionFolder,
-    parentFolderId: body.parentFolderId || 'root',
-    isVault: false,
-    isEncrypted: false,
-    body: body
-  });
-  recalculateGuestUsage_(ctx.guest.GuestID);
-  return res;
-}
+    const now = new Date();
+    const nowMs = now.getTime();
+    const nowIso = now.toISOString();
+    const foldersTbl = readTable_(SHEETS.GUEST_FOLDERS);
+    const filesTbl = readTable_(SHEETS.GUEST_FILES);
+    const parentFolderId = String(body.parentFolderId || 'root').trim() || 'root';
 
-function handleGuestDownload_(body, isPreview) {
-  const ctx = requireGuestAuth_(body);
-  const found = getGuestOwnedFileOrThrow_(body.fileId, ctx.guest.GuestID);
-  if (found.row.Category === 'Note') {
-    return {
+    // Total storage guard
+    let currentGuestBytes = 0;
+    filesTbl.rows.forEach(function(r) { currentGuestBytes += (parseInt(r.FileSizeBytes, 10) || 0); });
+    if (currentGuestBytes + actualBytes > CONFIG.MAX_GUEST_TOTAL_BYTES) {
+      throw makeError_('QUOTA_EXCEEDED', 'Guest storage quota is currently full. Wait for expired items to clear.');
+    }
+
+    let visibility = body.visibility === 'private' ? 'private' : 'public';
+    let accessMode = body.accessMode === 'edit' ? 'edit' : 'view';
+    let timelineKey = '';
+    let expiresAt = '';
+    let tokenHash = '';
+    let tokenNumber = '';
+    let batchId = String(body.batchId || '').trim().slice(0, 64);
+
+    if (parentFolderId !== 'root') {
+      const parent = findOneInTable_(foldersTbl, 'FolderID', parentFolderId);
+      if (!parent || isGuestRowExpired_(parent, nowMs)) {
+        throw makeError_('NOT_FOUND', 'Destination folder not found or expired.');
+      }
+      verifyGuestWriteAllowed_(parent, body, true);
+      visibility = parent.Visibility === 'private' ? 'private' : 'public';
+      accessMode = parent.AccessMode === 'edit' ? 'edit' : 'view';
+      timelineKey = parent.TimelineKey;
+      expiresAt = parent.ExpiresAt;
+      tokenHash = parent.TokenHash || '';
+      if (parent.BatchId && !batchId) batchId = parent.BatchId;
+      if (visibility === 'private' && body.accessToken) tokenNumber = String(body.accessToken).trim();
+    } else {
+      const parsedT = parseGuestTimelineMs_(body.timeline || body.timelineKey);
+      timelineKey = parsedT.key;
+      expiresAt = new Date(nowMs + parsedT.ms).toISOString();
+      if (visibility === 'private') {
+        const tokInfo = resolvePrivateTokenForCreate_(body, filesTbl, foldersTbl, nowMs);
+        tokenNumber = tokInfo.tokenNumber;
+        tokenHash = tokInfo.tokenHash;
+      }
+    }
+
+    const finalName = String(body.fileName || origName).trim().slice(0, 180) || origName;
+    const driveFolder = resolveTargetGuestDriveFolder_(foldersTbl, parentFolderId);
+    const blob = Utilities.newBlob(bytes, mimeType, finalName);
+    const driveFile = driveFolder.createFile(blob);
+    try { driveFile.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE); } catch (e) {}
+
+    const fileId = 'gfil_' + randomHex_(16);
+    const category = detectCategory_(mimeType, finalName);
+    const fileSizeDisplay = formatSizeDisplay_(actualBytes);
+
+    const created = appendRowObj_(SHEETS.GUEST_FILES, {
+      FileID: fileId,
+      DriveFileID: driveFile.getId(),
+      ParentFolderID: parentFolderId,
+      FileName: finalName,
+      OriginalFileName: origName,
+      Description: String(body.description || ''),
+      Tags: String(body.tags || ''),
+      Category: category,
+      MimeType: mimeType,
+      FileSizeBytes: String(actualBytes),
+      FileSize: fileSizeDisplay,
+      NoteContent: '',
+      Visibility: visibility,
+      AccessMode: accessMode,
+      TokenHash: tokenHash,
+      BatchId: batchId,
+      TimelineKey: timelineKey,
+      ExpiresAt: expiresAt,
+      CreatedAt: nowIso,
+      UpdatedAt: nowIso
+    });
+
+    logActivity_('guest', 'public_guest', 'guest_upload', fileId, 'file', finalName, visibility + '/' + accessMode + ' (' + timelineKey + ')', 'guest');
+
+    const res = {
       success: true,
-      fileId: found.row.FileID,
-      fileName: found.row.FileName,
-      mimeType: 'text/markdown',
-      noteContent: found.row.NoteContent || ''
+      fileId: fileId,
+      fileName: finalName,
+      file: sanitizeGuestFileDto_(created)
     };
-  }
-  const payload = readDriveBlobAsPayload_(found.row, isPreview);
-  logActivity_('guest', ctx.guest.GuestID, isPreview ? 'preview' : 'download', found.row.FileID, 'file', found.row.FileName, '', 'guest');
-  return payload;
+    if (visibility === 'private' && tokenNumber && parentFolderId === 'root') {
+      res.tokenNumber = tokenNumber;
+    }
+    return res;
+  });
 }
 
 function handleGuestCreateFolder_(body) {
-  const ctx = requireGuestAuth_(body);
-  return createFolderRecord_({
-    workspaceType: 'guest',
-    ownerId: ctx.guest.GuestID,
-    actorType: 'guest',
-    parentFolderId: body.parentFolderId || 'root',
-    folderName: body.folderName,
-    description: body.description,
-    color: body.color,
-    icon: body.icon,
-    isVault: false,
-    getExisting: Boolean(body.getExisting)
+  return withScriptLock_(function() {
+    purgeExpiredGuestItems_();
+    const folderName = String((body && body.folderName) || '').trim().slice(0, 120);
+    if (!folderName) {
+      throw makeError_('BAD_REQUEST', 'Folder name is required.');
+    }
+    const now = new Date();
+    const nowMs = now.getTime();
+    const nowIso = now.toISOString();
+    const foldersTbl = readTable_(SHEETS.GUEST_FOLDERS);
+    const filesTbl = readTable_(SHEETS.GUEST_FILES);
+    const parentFolderId = String(body.parentFolderId || 'root').trim() || 'root';
+
+    let parentRow = null;
+    if (parentFolderId !== 'root') {
+      parentRow = findOneInTable_(foldersTbl, 'FolderID', parentFolderId);
+      if (!parentRow || isGuestRowExpired_(parentRow, nowMs)) {
+        throw makeError_('NOT_FOUND', 'Parent folder not found or expired.');
+      }
+      verifyGuestWriteAllowed_(parentRow, body, true);
+    }
+
+    // Reuse existing subfolder inside batch upload / relative folder upload when getExisting=true
+    if (body.getExisting) {
+      for (let i = 0; i < foldersTbl.rows.length; i++) {
+        const cand = foldersTbl.rows[i];
+        if (cand.ParentFolderID === parentFolderId &&
+            cand.FolderName.toLowerCase() === folderName.toLowerCase() &&
+            !isGuestRowExpired_(cand, nowMs) &&
+            (!body.batchId || cand.BatchId === String(body.batchId) || cand.AccessMode === 'edit')) {
+          return {
+            success: true,
+            folder: sanitizeGuestFolderDto_(cand),
+            batchAuth: body.batchId ? computeGuestBatchAuth_(body.batchId) : ''
+          };
+        }
+      }
+    }
+
+    let visibility = body.visibility === 'private' ? 'private' : 'public';
+    let accessMode = body.accessMode === 'edit' ? 'edit' : 'view';
+    let timelineKey = '';
+    let expiresAt = '';
+    let tokenHash = '';
+    let tokenNumber = '';
+    let batchId = String(body.batchId || ('gb_' + randomHex_(10))).trim().slice(0, 64);
+
+    if (parentRow) {
+      visibility = parentRow.Visibility === 'private' ? 'private' : 'public';
+      accessMode = parentRow.AccessMode === 'edit' ? 'edit' : 'view';
+      timelineKey = parentRow.TimelineKey;
+      expiresAt = parentRow.ExpiresAt;
+      tokenHash = parentRow.TokenHash || '';
+      if (parentRow.BatchId && !body.batchId) batchId = parentRow.BatchId;
+    } else {
+      const parsedT = parseGuestTimelineMs_(body.timeline || body.timelineKey);
+      timelineKey = parsedT.key;
+      expiresAt = new Date(nowMs + parsedT.ms).toISOString();
+      if (visibility === 'private') {
+        const tokInfo = resolvePrivateTokenForCreate_(body, filesTbl, foldersTbl, nowMs);
+        tokenNumber = tokInfo.tokenNumber;
+        tokenHash = tokInfo.tokenHash;
+      }
+    }
+
+    const parentDriveFolder = resolveTargetGuestDriveFolder_(foldersTbl, parentFolderId);
+    const createdDriveFolder = parentDriveFolder.createFolder(folderName);
+    try { createdDriveFolder.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE); } catch (e) {}
+
+    const folderId = 'gfld_' + randomHex_(14);
+    const created = appendRowObj_(SHEETS.GUEST_FOLDERS, {
+      FolderID: folderId,
+      DriveFolderID: createdDriveFolder.getId(),
+      ParentFolderID: parentFolderId,
+      FolderName: folderName,
+      Description: String(body.description || ''),
+      Tags: String(body.tags || ''),
+      Color: String(body.color || '#2F5233'),
+      Icon: String(body.icon || 'folder'),
+      Visibility: visibility,
+      AccessMode: accessMode,
+      TokenHash: tokenHash,
+      BatchId: batchId,
+      TimelineKey: timelineKey,
+      ExpiresAt: expiresAt,
+      CreatedAt: nowIso,
+      UpdatedAt: nowIso
+    });
+
+    logActivity_('guest', 'public_guest', 'guest_folder_create', folderId, 'folder', folderName, visibility + '/' + accessMode + ' (' + timelineKey + ')', 'guest');
+
+    const res = {
+      success: true,
+      folder: sanitizeGuestFolderDto_(created),
+      batchId: batchId,
+      batchAuth: computeGuestBatchAuth_(batchId)
+    };
+    if (visibility === 'private' && tokenNumber && parentFolderId === 'root') {
+      res.tokenNumber = tokenNumber;
+    }
+    return res;
+  });
+}
+
+function handleGuestSaveNote_(body) {
+  return withScriptLock_(function() {
+    purgeExpiredGuestItems_();
+    const title = String((body && body.title) || '').trim().slice(0, 180);
+    if (!title) throw makeError_('BAD_REQUEST', 'Note title is required.');
+    const content = String((body && body.content) || '');
+    const now = new Date();
+    const nowMs = now.getTime();
+    const nowIso = now.toISOString();
+    const foldersTbl = readTable_(SHEETS.GUEST_FOLDERS);
+    const filesTbl = readTable_(SHEETS.GUEST_FILES);
+    const parentFolderId = String(body.parentFolderId || 'root').trim() || 'root';
+
+    let visibility = body.visibility === 'private' ? 'private' : 'public';
+    let accessMode = body.accessMode === 'edit' ? 'edit' : 'view';
+    let timelineKey = '';
+    let expiresAt = '';
+    let tokenHash = '';
+    let tokenNumber = '';
+
+    if (parentFolderId !== 'root') {
+      const parent = findOneInTable_(foldersTbl, 'FolderID', parentFolderId);
+      if (!parent || isGuestRowExpired_(parent, nowMs)) {
+        throw makeError_('NOT_FOUND', 'Destination folder not found or expired.');
+      }
+      verifyGuestWriteAllowed_(parent, body, true);
+      visibility = parent.Visibility === 'private' ? 'private' : 'public';
+      accessMode = parent.AccessMode === 'edit' ? 'edit' : 'view';
+      timelineKey = parent.TimelineKey;
+      expiresAt = parent.ExpiresAt;
+      tokenHash = parent.TokenHash || '';
+    } else {
+      const parsedT = parseGuestTimelineMs_(body.timeline || body.timelineKey);
+      timelineKey = parsedT.key;
+      expiresAt = new Date(nowMs + parsedT.ms).toISOString();
+      if (visibility === 'private') {
+        const tokInfo = resolvePrivateTokenForCreate_(body, filesTbl, foldersTbl, nowMs);
+        tokenNumber = tokInfo.tokenNumber;
+        tokenHash = tokInfo.tokenHash;
+      }
+    }
+
+    const fileId = 'gnt_' + randomHex_(14);
+    const bytes = utf8ByteLength_(content);
+    const created = appendRowObj_(SHEETS.GUEST_FILES, {
+      FileID: fileId,
+      DriveFileID: '',
+      ParentFolderID: parentFolderId,
+      FileName: title,
+      OriginalFileName: title + '.md',
+      Description: String(body.description || ''),
+      Tags: String(body.tags || ''),
+      Category: 'Note',
+      MimeType: 'text/markdown',
+      FileSizeBytes: String(bytes),
+      FileSize: formatSizeDisplay_(bytes),
+      NoteContent: content,
+      Visibility: visibility,
+      AccessMode: accessMode,
+      TokenHash: tokenHash,
+      BatchId: '',
+      TimelineKey: timelineKey,
+      ExpiresAt: expiresAt,
+      CreatedAt: nowIso,
+      UpdatedAt: nowIso
+    });
+
+    logActivity_('guest', 'public_guest', 'guest_note_create', fileId, 'note', title, visibility + '/' + accessMode + ' (' + timelineKey + ')', 'guest');
+
+    const res = { success: true, fileId: fileId, file: sanitizeGuestFileDto_(created) };
+    if (visibility === 'private' && tokenNumber && parentFolderId === 'root') {
+      res.tokenNumber = tokenNumber;
+    }
+    return res;
+  });
+}
+
+function handleGuestDownload_(body, isPreview) {
+  purgeExpiredGuestItemsIfAny_();
+  const filesTbl = readTable_(SHEETS.GUEST_FILES);
+  const row = findOneInTable_(filesTbl, 'FileID', body.fileId);
+  resolveGuestTokenAuthorized_(row, body);
+  if (row.Category === 'Note') {
+    return {
+      success: true,
+      fileId: row.FileID,
+      fileName: row.FileName,
+      mimeType: 'text/markdown',
+      noteContent: row.NoteContent || '',
+      isPreview: Boolean(isPreview)
+    };
+  }
+  return readDriveBlobAsPayload_(row, isPreview);
+}
+
+function handleGuestUpdateFile_(body) {
+  return withScriptLock_(function() {
+    purgeExpiredGuestItems_();
+    const filesTbl = readTable_(SHEETS.GUEST_FILES);
+    const row = findOneInTable_(filesTbl, 'FileID', body.fileId);
+    verifyGuestWriteAllowed_(row, body, false);
+    const patch = { UpdatedAt: new Date().toISOString() };
+    if (body.fileName !== undefined && String(body.fileName).trim()) {
+      patch.FileName = String(body.fileName).trim().slice(0, 180);
+      if (row.DriveFileID) {
+        try { DriveApp.getFileById(row.DriveFileID).setName(patch.FileName); } catch (e) {}
+      }
+    }
+    if (body.description !== undefined) patch.Description = String(body.description);
+    if (body.tags !== undefined) patch.Tags = String(body.tags);
+    const updated = updateRowObj_(SHEETS.GUEST_FILES, row._rowIndex, filesTbl.headers, row, patch);
+    logActivity_('guest', 'public_guest', 'guest_file_edit', row.FileID, 'file', updated.FileName, '', 'guest');
+    return { success: true, file: sanitizeGuestFileDto_(updated) };
+  });
+}
+
+function handleGuestUpdateNote_(body) {
+  return withScriptLock_(function() {
+    purgeExpiredGuestItems_();
+    const filesTbl = readTable_(SHEETS.GUEST_FILES);
+    const row = findOneInTable_(filesTbl, 'FileID', body.fileId);
+    verifyGuestWriteAllowed_(row, body, false);
+    const content = body.content !== undefined ? String(body.content) : (row.NoteContent || '');
+    const title = (body.title !== undefined && String(body.title).trim()) ? String(body.title).trim().slice(0, 180) : row.FileName;
+    const bytes = utf8ByteLength_(content);
+    const updated = updateRowObj_(SHEETS.GUEST_FILES, row._rowIndex, filesTbl.headers, row, {
+      FileName: title,
+      NoteContent: content,
+      Description: body.description !== undefined ? String(body.description) : row.Description,
+      Tags: body.tags !== undefined ? String(body.tags) : row.Tags,
+      FileSizeBytes: String(bytes),
+      FileSize: formatSizeDisplay_(bytes),
+      UpdatedAt: new Date().toISOString()
+    });
+    logActivity_('guest', 'public_guest', 'guest_note_edit', row.FileID, 'note', updated.FileName, '', 'guest');
+    return { success: true, file: sanitizeGuestFileDto_(updated) };
   });
 }
 
 function handleGuestUpdateFolder_(body) {
-  const ctx = requireGuestAuth_(body);
-  const foldersTbl = readTable_(SHEETS.FOLDERS);
-  const folder = findOneInTable_(foldersTbl, 'FolderID', body.folderId);
-  if (!folder || folder.WorkspaceType !== 'guest' || folder.OwnerID !== ctx.guest.GuestID) {
-    throw makeError_('FORBIDDEN', 'Folder not found in your guest session.');
-  }
-  const patch = { UpdatedAt: new Date().toISOString() };
-  if (body.folderName !== undefined && String(body.folderName).trim()) patch.FolderName = String(body.folderName).trim();
-  if (body.description !== undefined) patch.Description = String(body.description);
-  if (body.color !== undefined) patch.Color = String(body.color);
-  if (body.icon !== undefined) patch.Icon = String(body.icon);
-  const updated = updateRowObj_(SHEETS.FOLDERS, folder._rowIndex, foldersTbl.headers, folder, patch);
-  logActivity_('guest', ctx.guest.GuestID, 'folder_edit', folder.FolderID, 'folder', updated.FolderName, '', 'guest');
-  return { success: true, folder: sanitizeFolderDto_(updated) };
-}
-
-function handleGuestMoveFolder_(body) {
-  const ctx = requireGuestAuth_(body);
-  const foldersTbl = readTable_(SHEETS.FOLDERS);
-  const folder = findOneInTable_(foldersTbl, 'FolderID', body.folderId);
-  if (!folder || folder.WorkspaceType !== 'guest' || folder.OwnerID !== ctx.guest.GuestID) {
-    throw makeError_('FORBIDDEN', 'Folder not found.');
-  }
-  const targetParent = assertFolderAccessible_(foldersTbl, body.targetFolderId || 'root', 'guest', ctx.guest.GuestID);
-  if (targetParent === folder.FolderID || isDescendantFolder_(foldersTbl.rows, targetParent, folder.FolderID)) {
-    throw makeError_('INVALID_MOVE', 'Cannot move folder into itself or a subfolder.');
-  }
-  const updated = updateRowObj_(SHEETS.FOLDERS, folder._rowIndex, foldersTbl.headers, folder, {
-    ParentFolderID: targetParent,
-    UpdatedAt: new Date().toISOString()
-  });
-  return { success: true, folder: sanitizeFolderDto_(updated) };
-}
-
-function handleGuestDeleteFolder_(body) {
-  const ctx = requireGuestAuth_(body);
-  const foldersTbl = readTable_(SHEETS.FOLDERS);
-  const folder = findOneInTable_(foldersTbl, 'FolderID', body.folderId);
-  if (!folder || folder.WorkspaceType !== 'guest' || folder.OwnerID !== ctx.guest.GuestID) {
-    throw makeError_('FORBIDDEN', 'Folder not found.');
-  }
-  const subtreeIds = collectSubtreeFolderIds_(foldersTbl.rows, folder.FolderID, 'guest', ctx.guest.GuestID);
-  const filesTbl = readTable_(SHEETS.FILES);
-  const nestedFiles = filesTbl.rows.filter(function(r) {
-    return r.WorkspaceType === 'guest' && r.OwnerID === ctx.guest.GuestID && subtreeIds.indexOf(r.ParentFolderID) !== -1;
-  });
-  if (body.mode === 'preview') {
-    return { success: true, folderName: folder.FolderName, subfolderCount: Math.max(0, subtreeIds.length - 1), fileCount: nestedFiles.length };
-  }
-  const fileIdx = [];
-  nestedFiles.forEach(function(r) {
-    if (r.Category !== 'Note' && r.DriveFileID) {
-      try { DriveApp.getFileById(r.DriveFileID).setTrashed(true); } catch (e) {}
+  return withScriptLock_(function() {
+    purgeExpiredGuestItems_();
+    const foldersTbl = readTable_(SHEETS.GUEST_FOLDERS);
+    const folder = findOneInTable_(foldersTbl, 'FolderID', body.folderId);
+    verifyGuestWriteAllowed_(folder, body, false);
+    const patch = { UpdatedAt: new Date().toISOString() };
+    if (body.folderName !== undefined && String(body.folderName).trim()) {
+      patch.FolderName = String(body.folderName).trim().slice(0, 120);
+      if (folder.DriveFolderID) {
+        try { DriveApp.getFolderById(folder.DriveFolderID).setName(patch.FolderName); } catch (e) {}
+      }
     }
-    revokeSharesForResource_(r.FileID);
-    fileIdx.push(r._rowIndex);
+    if (body.description !== undefined) patch.Description = String(body.description);
+    if (body.tags !== undefined) patch.Tags = String(body.tags);
+    if (body.color !== undefined) patch.Color = String(body.color);
+    const updated = updateRowObj_(SHEETS.GUEST_FOLDERS, folder._rowIndex, foldersTbl.headers, folder, patch);
+    logActivity_('guest', 'public_guest', 'guest_folder_edit', folder.FolderID, 'folder', updated.FolderName, '', 'guest');
+    return { success: true, folder: sanitizeGuestFolderDto_(updated) };
   });
-  const folderIdx = [];
-  subtreeIds.forEach(function(fid) {
-    revokeSharesForResource_(fid);
-    const fr = findOneInTable_(foldersTbl, 'FolderID', fid);
-    if (fr) folderIdx.push(fr._rowIndex);
-  });
-  deleteRowIndices_(filesTbl.sheet, fileIdx);
-  deleteRowIndices_(foldersTbl.sheet, folderIdx);
-  recalculateGuestUsage_(ctx.guest.GuestID);
-  logActivity_('guest', ctx.guest.GuestID, 'folder_delete', folder.FolderID, 'folder', folder.FolderName, 'Deleted ' + fileIdx.length + ' files', 'guest');
-  return { success: true };
-}
-
-function handleGuestRestoreFolder_(body) {
-  const ctx = requireGuestAuth_(body);
-  const foldersTbl = readTable_(SHEETS.FOLDERS);
-  const folder = findOneInTable_(foldersTbl, 'FolderID', body.folderId);
-  if (!folder || folder.WorkspaceType !== 'guest' || folder.OwnerID !== ctx.guest.GuestID) {
-    throw makeError_('FORBIDDEN', 'Folder not found.');
-  }
-  updateRowObj_(SHEETS.FOLDERS, folder._rowIndex, foldersTbl.headers, folder, {
-    IsTrash: 'false', TrashDate: '', UpdatedAt: new Date().toISOString()
-  });
-  return { success: true };
-}
-
-function handleGuestSaveNote_(body) {
-  const ctx = requireGuestAuth_(body);
-  const usage = recalculateGuestUsage_(ctx.guest.GuestID);
-  if (usage.count >= (parseInt(ctx.guest.MaxFiles, 10) || CONFIG.MAX_GUEST_FILES)) {
-    throw makeError_('QUOTA_EXCEEDED', 'Guest item limit reached.');
-  }
-  const res = saveOrUpdateNoteRecord_({
-    workspaceType: 'guest',
-    ownerId: ctx.guest.GuestID,
-    actorType: 'guest',
-    parentFolderId: body.parentFolderId || 'root',
-    title: body.title,
-    content: body.content,
-    noteCategory: body.noteCategory,
-    checklist: body.checklist,
-    tags: body.tags,
-    isVault: false
-  });
-  recalculateGuestUsage_(ctx.guest.GuestID);
-  return res;
-}
-
-function handleGuestUpdateNote_(body) {
-  const ctx = requireGuestAuth_(body);
-  const found = getGuestOwnedFileOrThrow_(body.fileId, ctx.guest.GuestID);
-  return saveOrUpdateNoteRecord_({
-    fileId: body.fileId,
-    workspaceType: 'guest',
-    ownerId: ctx.guest.GuestID,
-    actorType: 'guest',
-    title: body.title !== undefined ? body.title : found.row.FileName,
-    content: body.content !== undefined ? body.content : found.row.NoteContent,
-    noteCategory: body.noteCategory || 'General',
-    checklist: body.checklist || [],
-    tags: body.tags !== undefined ? body.tags : found.row.Tags,
-    isVault: false
-  });
-}
-
-function handleGuestUpdateFile_(body) {
-  const ctx = requireGuestAuth_(body);
-  const found = getGuestOwnedFileOrThrow_(body.fileId, ctx.guest.GuestID);
-  const patch = { UpdatedAt: new Date().toISOString() };
-  if (body.fileName !== undefined && String(body.fileName).trim()) {
-    patch.FileName = String(body.fileName).trim();
-    if (found.row.DriveFileID) {
-      try { DriveApp.getFileById(found.row.DriveFileID).setName(patch.FileName); } catch (e) {}
-    }
-  }
-  if (body.description !== undefined) patch.Description = String(body.description);
-  if (body.tags !== undefined) patch.Tags = String(body.tags);
-  const updated = updateRowObj_(SHEETS.FILES, found.row._rowIndex, found.table.headers, found.row, patch);
-  logActivity_('guest', ctx.guest.GuestID, 'edit', found.row.FileID, 'file', updated.FileName, '', 'guest');
-  return { success: true, file: sanitizeFileDto_(updated, false) };
-}
-
-function handleGuestMoveFile_(body) {
-  const ctx = requireGuestAuth_(body);
-  const found = getGuestOwnedFileOrThrow_(body.fileId, ctx.guest.GuestID);
-  const foldersTbl = readTable_(SHEETS.FOLDERS);
-  const targetFolderId = assertFolderAccessible_(foldersTbl, body.targetFolderId || 'root', 'guest', ctx.guest.GuestID);
-  const updated = updateRowObj_(SHEETS.FILES, found.row._rowIndex, found.table.headers, found.row, {
-    ParentFolderID: targetFolderId, UpdatedAt: new Date().toISOString()
-  });
-  return { success: true, file: sanitizeFileDto_(updated, false) };
-}
-
-function handleGuestCopyFile_(body) {
-  const ctx = requireGuestAuth_(body);
-  const found = getGuestOwnedFileOrThrow_(body.fileId, ctx.guest.GuestID);
-  const copied = copySingleFileRecord_(found.row, body.targetFolderId || found.row.ParentFolderID, 'guest', ctx.guest.GuestID);
-  recalculateGuestUsage_(ctx.guest.GuestID);
-  return { success: true, file: sanitizeFileDto_(copied, false) };
-}
-
-function handleGuestTrashFile_(body) {
-  const ctx = requireGuestAuth_(body);
-  const found = getGuestOwnedFileOrThrow_(body.fileId, ctx.guest.GuestID);
-  const now = new Date().toISOString();
-  updateRowObj_(SHEETS.FILES, found.row._rowIndex, found.table.headers, found.row, {
-    IsTrash: 'true', TrashDate: now, UpdatedAt: now
-  });
-  return { success: true };
-}
-
-function handleGuestRestoreFile_(body) {
-  const ctx = requireGuestAuth_(body);
-  const found = getGuestOwnedFileOrThrow_(body.fileId, ctx.guest.GuestID);
-  updateRowObj_(SHEETS.FILES, found.row._rowIndex, found.table.headers, found.row, {
-    IsTrash: 'false', TrashDate: '', UpdatedAt: new Date().toISOString()
-  });
-  return { success: true };
 }
 
 function handleGuestDeleteFile_(body) {
-  const ctx = requireGuestAuth_(body);
-  const found = getGuestOwnedFileOrThrow_(body.fileId, ctx.guest.GuestID);
-  permanentlyDeleteFileRecord_(found.table, found.row);
-  recalculateGuestUsage_(ctx.guest.GuestID);
-  logActivity_('guest', ctx.guest.GuestID, 'delete', found.row.FileID, 'file', found.row.FileName, 'Guest deleted own file', 'guest');
-  return { success: true };
+  return withScriptLock_(function() {
+    purgeExpiredGuestItems_();
+    const filesTbl = readTable_(SHEETS.GUEST_FILES);
+    const row = findOneInTable_(filesTbl, 'FileID', body.fileId);
+    verifyGuestWriteAllowed_(row, body, false);
+    if (row.DriveFileID) deleteDriveItemPermanently_(row.DriveFileID, false);
+    deleteRowIndices_(filesTbl.sheet, [row._rowIndex]);
+    logActivity_('guest', 'public_guest', 'guest_file_delete', row.FileID, 'file', row.FileName, 'Permanently deleted', 'guest');
+    return { success: true };
+  });
 }
 
-function handleGuestBulkTrash_(body) {
-  const ctx = requireGuestAuth_(body);
-  const fileIds = Array.isArray(body.fileIds) ? body.fileIds : [];
-  const filesTbl = readTable_(SHEETS.FILES);
-  const now = new Date().toISOString();
-  fileIds.forEach(function(id) {
-    const r = findOneInTable_(filesTbl, 'FileID', id);
-    if (r && r.WorkspaceType === 'guest' && r.OwnerID === ctx.guest.GuestID) {
-      updateRowObj_(SHEETS.FILES, r._rowIndex, filesTbl.headers, r, { IsTrash: 'true', TrashDate: now, UpdatedAt: now });
+function handleGuestDeleteFolder_(body) {
+  return withScriptLock_(function() {
+    purgeExpiredGuestItems_();
+    const foldersTbl = readTable_(SHEETS.GUEST_FOLDERS);
+    const folder = findOneInTable_(foldersTbl, 'FolderID', body.folderId);
+    verifyGuestWriteAllowed_(folder, body, false);
+    const subtreeIds = collectGuestSubtreeFolderIds_(foldersTbl.rows, folder.FolderID);
+    const filesTbl = readTable_(SHEETS.GUEST_FILES);
+    const nestedFiles = filesTbl.rows.filter(function(r) {
+      return subtreeIds.indexOf(r.ParentFolderID) !== -1;
+    });
+    if (body.mode === 'preview') {
+      return { success: true, folderName: folder.FolderName, subfolderCount: Math.max(0, subtreeIds.length - 1), fileCount: nestedFiles.length };
     }
+    const fileIdx = [];
+    nestedFiles.forEach(function(r) {
+      if (r.DriveFileID) deleteDriveItemPermanently_(r.DriveFileID, false);
+      fileIdx.push(r._rowIndex);
+    });
+    const folderIdx = [];
+    const driveFolders = [];
+    subtreeIds.forEach(function(fid) {
+      const fr = findOneInTable_(foldersTbl, 'FolderID', fid);
+      if (fr) {
+        if (fr.DriveFolderID) driveFolders.push(fr.DriveFolderID);
+        folderIdx.push(fr._rowIndex);
+      }
+    });
+    driveFolders.reverse().forEach(function(dfId) { deleteDriveItemPermanently_(dfId, true); });
+    deleteRowIndices_(filesTbl.sheet, fileIdx);
+    deleteRowIndices_(foldersTbl.sheet, folderIdx);
+    logActivity_('guest', 'public_guest', 'guest_folder_delete', folder.FolderID, 'folder', folder.FolderName, 'Deleted ' + fileIdx.length + ' files', 'guest');
+    return { success: true };
   });
-  return { success: true };
 }
 
 function handleGuestBulkDelete_(body) {
-  const ctx = requireGuestAuth_(body);
-  const fileIds = Array.isArray(body.fileIds) ? body.fileIds : [];
-  const filesTbl = readTable_(SHEETS.FILES);
-  const delIdx = [];
-  fileIds.forEach(function(id) {
-    const r = findOneInTable_(filesTbl, 'FileID', id);
-    if (!r || r.WorkspaceType !== 'guest' || r.OwnerID !== ctx.guest.GuestID) return;
-    if (r.Category !== 'Note' && r.DriveFileID) {
-      try { DriveApp.getFileById(r.DriveFileID).setTrashed(true); } catch (e) {}
-    }
-    revokeSharesForResource_(r.FileID);
-    delIdx.push(r._rowIndex);
+  return withScriptLock_(function() {
+    purgeExpiredGuestItems_();
+    const fileIds = Array.isArray(body.fileIds) ? body.fileIds : [];
+    const filesTbl = readTable_(SHEETS.GUEST_FILES);
+    const delIdx = [];
+    fileIds.forEach(function(id) {
+      const r = findOneInTable_(filesTbl, 'FileID', id);
+      if (!r) return;
+      try {
+        verifyGuestWriteAllowed_(r, body, false);
+      } catch (e) {
+        return; // skip unauthorized View-Only or Private items silently in bulk
+      }
+      if (r.DriveFileID) deleteDriveItemPermanently_(r.DriveFileID, false);
+      delIdx.push(r._rowIndex);
+    });
+    deleteRowIndices_(filesTbl.sheet, delIdx);
+    return { success: true, deletedCount: delIdx.length };
   });
-  deleteRowIndices_(filesTbl.sheet, delIdx);
-  recalculateGuestUsage_(ctx.guest.GuestID);
-  return { success: true, deletedCount: delIdx.length };
 }
 
 function handleGuestGetFolderArchiveManifest_(body) {
-  const ctx = requireGuestAuth_(body);
-  const foldersTbl = readTable_(SHEETS.FOLDERS);
+  purgeExpiredGuestItemsIfAny_();
+  const foldersTbl = readTable_(SHEETS.GUEST_FOLDERS);
   const rootFolder = findOneInTable_(foldersTbl, 'FolderID', body.folderId);
-  if (!rootFolder || rootFolder.WorkspaceType !== 'guest' || rootFolder.OwnerID !== ctx.guest.GuestID) {
-    throw makeError_('FORBIDDEN', 'Folder not found in your guest session.');
-  }
+  resolveGuestTokenAuthorized_(rootFolder, body);
   const byId = {};
   foldersTbl.rows.forEach(function(f) { byId[f.FolderID] = f; });
-  const subtreeIds = collectSubtreeFolderIds_(foldersTbl.rows, rootFolder.FolderID, 'guest', ctx.guest.GuestID);
+  const subtreeIds = collectGuestSubtreeFolderIds_(foldersTbl.rows, rootFolder.FolderID);
   function buildRelPath(fid) {
     const parts = [];
     let cur = byId[fid];
@@ -3642,14 +4118,15 @@ function handleGuestGetFolderArchiveManifest_(body) {
     }
     return parts.join('/');
   }
-  const filesTbl = readTable_(SHEETS.FILES);
+  const filesTbl = readTable_(SHEETS.GUEST_FILES);
   const entries = [];
   filesTbl.rows.forEach(function(r) {
-    if (r.WorkspaceType !== 'guest' || r.OwnerID !== ctx.guest.GuestID || r.IsTrash === 'true') return;
     if (subtreeIds.indexOf(r.ParentFolderID) === -1) return;
     const prefix = buildRelPath(r.ParentFolderID);
     entries.push({
-      fileId: r.FileID, fileName: r.FileName, category: r.Category,
+      fileId: r.FileID,
+      fileName: r.FileName,
+      category: r.Category,
       noteContent: r.Category === 'Note' ? (r.NoteContent || '') : '',
       zipPath: prefix + '/' + (r.Category === 'Note' ? (r.FileName + '.md') : r.FileName)
     });
@@ -4571,45 +5048,31 @@ function handleAddShareComment_(body) {
 
 function handleAdminListGuests_(body) {
   requireOwnerAuth_(body);
-  const gstTbl = readTable_(SHEETS.GUEST_SESSIONS);
-  const filesTbl = readTable_(SHEETS.FILES);
-  const foldersTbl = readTable_(SHEETS.FOLDERS);
-  const sharesTbl = readTable_(SHEETS.SHARES);
+  purgeExpiredGuestItemsIfAny_();
+  const filesTbl = readTable_(SHEETS.GUEST_FILES);
+  const foldersTbl = readTable_(SHEETS.GUEST_FOLDERS);
 
-  const guestFiles = filesTbl.rows.filter(function(r) { return r.WorkspaceType === 'guest'; })
-    .map(function(r) { return sanitizeFileDto_(r, false); });
-  const guestFolders = foldersTbl.rows.filter(function(r) { return r.WorkspaceType === 'guest'; })
-    .map(sanitizeFolderDto_);
-  const guestShares = sharesTbl.rows.filter(function(s) { return s.OwnerType === 'guest'; });
-
-  const sessions = gstTbl.rows.map(function(g) {
-    return {
-      GuestID: g.GuestID,
-      Label: g.Label,
-      Status: g.Status,
-      FilesCount: parseInt(g.FilesCount, 10) || 0,
-      StorageBytes: parseInt(g.StorageBytes, 10) || 0,
-      ExpiresAt: g.ExpiresAt,
-      LastActiveAt: g.LastActiveAt,
-      CreatedAt: g.CreatedAt,
-      BlockedReason: g.BlockedReason || ''
-    };
-  }).sort(function(a, b) { return new Date(b.CreatedAt) - new Date(a.CreatedAt); });
+  const guestFiles = filesTbl.rows.map(sanitizeGuestFileDto_).sort(function(a, b) {
+    return new Date(b.CreatedAt) - new Date(a.CreatedAt);
+  });
+  const guestFolders = foldersTbl.rows.map(sanitizeGuestFolderDto_).sort(function(a, b) {
+    return new Date(b.CreatedAt) - new Date(a.CreatedAt);
+  });
 
   return {
     success: true,
-    sessions: sessions,
+    sessions: [],
     files: guestFiles,
     folders: guestFolders,
-    shares: guestShares
+    shares: []
   };
 }
 
 function handleAdminDownloadGuestFile_(body) {
   requireOwnerAuth_(body);
-  const filesTbl = readTable_(SHEETS.FILES);
+  const filesTbl = readTable_(SHEETS.GUEST_FILES);
   const fRow = findOneInTable_(filesTbl, 'FileID', body.fileId);
-  if (!fRow || fRow.WorkspaceType !== 'guest') throw makeError_('NOT_FOUND', 'Guest file not found.');
+  if (!fRow) throw makeError_('NOT_FOUND', 'Guest file not found.');
   if (fRow.Category === 'Note') {
     return { success: true, fileId: fRow.FileID, fileName: fRow.FileName, mimeType: 'text/markdown', noteContent: fRow.NoteContent || '' };
   }
@@ -4618,175 +5081,150 @@ function handleAdminDownloadGuestFile_(body) {
 
 function handleAdminApproveGuestFile_(body) {
   requireOwnerAuth_(body);
-  const filesTbl = readTable_(SHEETS.FILES);
-  const fRow = findOneInTable_(filesTbl, 'FileID', body.fileId);
-  if (!fRow || fRow.WorkspaceType !== 'guest') throw makeError_('NOT_FOUND', 'Guest file not found.');
-  updateRowObj_(SHEETS.FILES, fRow._rowIndex, filesTbl.headers, fRow, {
-    GuestStatus: 'approved', UpdatedAt: new Date().toISOString()
-  });
-  logActivity_('owner', CONFIG.OWNER_ID, 'guest_approve', fRow.FileID, 'file', fRow.FileName, 'Guest ' + fRow.OwnerID, 'guest');
   return { success: true };
 }
 
 function handleAdminRejectGuestFile_(body) {
   requireOwnerAuth_(body);
-  const filesTbl = readTable_(SHEETS.FILES);
-  const fRow = findOneInTable_(filesTbl, 'FileID', body.fileId);
-  if (!fRow || fRow.WorkspaceType !== 'guest') throw makeError_('NOT_FOUND', 'Guest file not found.');
-  const now = new Date().toISOString();
-  updateRowObj_(SHEETS.FILES, fRow._rowIndex, filesTbl.headers, fRow, {
-    GuestStatus: 'rejected', IsTrash: 'true', TrashDate: now, UpdatedAt: now
-  });
-  revokeSharesForResource_(fRow.FileID);
-  logActivity_('owner', CONFIG.OWNER_ID, 'guest_reject', fRow.FileID, 'file', fRow.FileName, 'Guest ' + fRow.OwnerID, 'guest');
-  return { success: true };
+  return handleAdminDeleteGuestFile_(body);
 }
 
 function handleAdminMoveGuestToPersonal_(body) {
   requireOwnerAuth_(body);
   const foldersTbl = readTable_(SHEETS.FOLDERS);
   const targetFolderId = assertFolderAccessible_(foldersTbl, body.targetFolderId || 'root', 'personal', CONFIG.OWNER_ID);
-  const filesTbl = readTable_(SHEETS.FILES);
+  const guestFilesTbl = readTable_(SHEETS.GUEST_FILES);
+  const guestFoldersTbl = readTable_(SHEETS.GUEST_FOLDERS);
   const notesTbl = readTable_(SHEETS.NOTES);
   const now = new Date().toISOString();
 
   if (body.resourceType === 'folder' || body.folderId) {
-    const gFolder = findOneInTable_(foldersTbl, 'FolderID', body.folderId);
-    if (!gFolder || gFolder.WorkspaceType !== 'guest') throw makeError_('NOT_FOUND', 'Guest folder not found.');
-    const guestOwnerId = gFolder.OwnerID;
-    const subtreeIds = collectSubtreeFolderIds_(foldersTbl.rows, gFolder.FolderID, 'guest', guestOwnerId);
+    const gFolder = findOneInTable_(guestFoldersTbl, 'FolderID', body.folderId);
+    if (!gFolder) throw makeError_('NOT_FOUND', 'Guest folder not found.');
+    const subtreeIds = collectGuestSubtreeFolderIds_(guestFoldersTbl.rows, gFolder.FolderID);
+    const oldFolderRows = [];
+    const createdMap = {};
     subtreeIds.forEach(function(fid, idx) {
-      const fr = findOneInTable_(foldersTbl, 'FolderID', fid);
+      const fr = findOneInTable_(guestFoldersTbl, 'FolderID', fid);
       if (fr) {
-        updateRowObj_(SHEETS.FOLDERS, fr._rowIndex, foldersTbl.headers, fr, {
-          WorkspaceType: 'personal', OwnerID: CONFIG.OWNER_ID,
-          ParentFolderID: idx === 0 ? targetFolderId : fr.ParentFolderID,
-          GuestStatus: 'approved', IsTrash: 'false', TrashDate: '', UpdatedAt: now
+        const newPid = idx === 0 ? targetFolderId : (createdMap[fr.ParentFolderID] || targetFolderId);
+        const createdF = appendRowObj_(SHEETS.FOLDERS, {
+          FolderID: fr.FolderID, OwnerID: CONFIG.OWNER_ID, WorkspaceType: 'personal',
+          ParentFolderID: newPid, FolderName: fr.FolderName, Description: fr.Description || '',
+          Color: fr.Color || '#2F5233', Icon: fr.Icon || 'folder', Visibility: 'private',
+          IsVault: 'false', IsTrash: 'false', TrashDate: '', GuestStatus: 'approved',
+          CreatedAt: fr.CreatedAt || now, UpdatedAt: now
         });
+        createdMap[fr.FolderID] = createdF.FolderID;
+        oldFolderRows.push(fr._rowIndex);
       }
     });
+    const oldFileRows = [];
     let movedFiles = 0;
-    filesTbl.rows.forEach(function(r) {
-      if (r.WorkspaceType === 'guest' && r.OwnerID === guestOwnerId && subtreeIds.indexOf(r.ParentFolderID) !== -1) {
+    guestFilesTbl.rows.forEach(function(r) {
+      if (subtreeIds.indexOf(r.ParentFolderID) !== -1) {
         if (r.DriveFileID) {
           try { DriveApp.getFileById(r.DriveFileID).moveTo(DriveApp.getFolderById(getDocumentFolderId_())); } catch (e) {}
         }
-        updateRowObj_(SHEETS.FILES, r._rowIndex, filesTbl.headers, r, {
-          WorkspaceType: 'personal', OwnerID: CONFIG.OWNER_ID, GuestStatus: 'approved',
-          IsTrash: 'false', TrashDate: '', UpdatedAt: now
+        appendRowObj_(SHEETS.FILES, {
+          FileID: r.FileID, DriveFileID: r.DriveFileID || '', OwnerID: CONFIG.OWNER_ID, WorkspaceType: 'personal',
+          ParentFolderID: r.ParentFolderID, FileName: r.FileName, OriginalFileName: r.OriginalFileName || r.FileName,
+          Description: r.Description || '', Category: r.Category || 'Other', MimeType: r.MimeType || 'application/octet-stream',
+          FileSizeBytes: r.FileSizeBytes || '0', FileSize: r.FileSize || '0 B', FileLink: '', Tags: r.Tags || '',
+          Visibility: 'private', IsFavorite: 'false', IsVault: 'false', IsEncrypted: 'false', EncryptionMeta: '',
+          IsTrash: 'false', TrashDate: '', GuestStatus: 'approved', ChecksumSHA256: '', CurrentVersion: '1',
+          NoteContent: r.NoteContent || '', LastOpenedAt: '', CreatedAt: r.CreatedAt || now, UpdatedAt: now
         });
         if (r.Category === 'Note') {
-          const nRow = findOneInTable_(notesTbl, 'FileID', r.FileID);
-          if (nRow) updateRowObj_(SHEETS.NOTES, nRow._rowIndex, notesTbl.headers, nRow, { WorkspaceType: 'personal', OwnerID: CONFIG.OWNER_ID, UpdatedAt: now });
+          appendRowObj_(SHEETS.NOTES, {
+            NoteID: 'nt_' + r.FileID, FileID: r.FileID, OwnerID: CONFIG.OWNER_ID, WorkspaceType: 'personal',
+            ParentFolderID: r.ParentFolderID, Title: r.FileName, NoteCategory: 'General',
+            ContentMarkdown: r.NoteContent || '', ChecklistJSON: '[]', AttachmentsJSON: '[]',
+            Tags: r.Tags || '', IsFavorite: 'false', IsVault: 'false', IsEncrypted: 'false',
+            EncryptionMeta: '', IsTrash: 'false', TrashDate: '', CurrentVersion: '1', CreatedAt: r.CreatedAt || now, UpdatedAt: now
+          });
         }
+        oldFileRows.push(r._rowIndex);
         movedFiles++;
       }
     });
-    recalculateGuestUsage_(guestOwnerId);
+    deleteRowIndices_(guestFilesTbl.sheet, oldFileRows);
+    deleteRowIndices_(guestFoldersTbl.sheet, oldFolderRows);
     logActivity_('owner', CONFIG.OWNER_ID, 'guest_promote', gFolder.FolderID, 'folder', gFolder.FolderName, 'Moved folder + ' + movedFiles + ' files to Personal', 'personal');
     return { success: true, movedFiles: movedFiles };
   }
 
-  const fRow = findOneInTable_(filesTbl, 'FileID', body.fileId);
-  if (!fRow || fRow.WorkspaceType !== 'guest') throw makeError_('NOT_FOUND', 'Guest file not found.');
-  const guestOwnerId = fRow.OwnerID;
+  const fRow = findOneInTable_(guestFilesTbl, 'FileID', body.fileId);
+  if (!fRow) throw makeError_('NOT_FOUND', 'Guest file not found.');
 
   if (fRow.DriveFileID) {
     try {
-      const dFile = DriveApp.getFileById(fRow.DriveFileID);
-      dFile.moveTo(DriveApp.getFolderById(getDocumentFolderId_()));
+      DriveApp.getFileById(fRow.DriveFileID).moveTo(DriveApp.getFolderById(getDocumentFolderId_()));
     } catch (e) {}
   }
-  updateRowObj_(SHEETS.FILES, fRow._rowIndex, filesTbl.headers, fRow, {
-    WorkspaceType: 'personal',
-    OwnerID: CONFIG.OWNER_ID,
-    ParentFolderID: targetFolderId,
-    GuestStatus: 'approved',
-    IsTrash: 'false',
-    TrashDate: '',
-    UpdatedAt: now
+  appendRowObj_(SHEETS.FILES, {
+    FileID: fRow.FileID, DriveFileID: fRow.DriveFileID || '', OwnerID: CONFIG.OWNER_ID, WorkspaceType: 'personal',
+    ParentFolderID: targetFolderId, FileName: fRow.FileName, OriginalFileName: fRow.OriginalFileName || fRow.FileName,
+    Description: fRow.Description || '', Category: fRow.Category || 'Other', MimeType: fRow.MimeType || 'application/octet-stream',
+    FileSizeBytes: fRow.FileSizeBytes || '0', FileSize: fRow.FileSize || '0 B', FileLink: '', Tags: fRow.Tags || '',
+    Visibility: 'private', IsFavorite: 'false', IsVault: 'false', IsEncrypted: 'false', EncryptionMeta: '',
+    IsTrash: 'false', TrashDate: '', GuestStatus: 'approved', ChecksumSHA256: '', CurrentVersion: '1',
+    NoteContent: fRow.NoteContent || '', LastOpenedAt: '', CreatedAt: fRow.CreatedAt || now, UpdatedAt: now
   });
   if (fRow.Category === 'Note') {
-    const nRow = findOneInTable_(notesTbl, 'FileID', fRow.FileID);
-    if (nRow) {
-      updateRowObj_(SHEETS.NOTES, nRow._rowIndex, notesTbl.headers, nRow, {
-        WorkspaceType: 'personal', OwnerID: CONFIG.OWNER_ID, ParentFolderID: targetFolderId, UpdatedAt: now
-      });
-    }
+    appendRowObj_(SHEETS.NOTES, {
+      NoteID: 'nt_' + fRow.FileID, FileID: fRow.FileID, OwnerID: CONFIG.OWNER_ID, WorkspaceType: 'personal',
+      ParentFolderID: targetFolderId, Title: fRow.FileName, NoteCategory: 'General',
+      ContentMarkdown: fRow.NoteContent || '', ChecklistJSON: '[]', AttachmentsJSON: '[]',
+      Tags: fRow.Tags || '', IsFavorite: 'false', IsVault: 'false', IsEncrypted: 'false',
+      EncryptionMeta: '', IsTrash: 'false', TrashDate: '', CurrentVersion: '1', CreatedAt: fRow.CreatedAt || now, UpdatedAt: now
+    });
   }
-  recalculateGuestUsage_(guestOwnerId);
-  logActivity_('owner', CONFIG.OWNER_ID, 'guest_promote', fRow.FileID, 'file', fRow.FileName, 'Moved from ' + guestOwnerId + ' to Personal', 'personal');
+  deleteRowIndices_(guestFilesTbl.sheet, [fRow._rowIndex]);
+  logActivity_('owner', CONFIG.OWNER_ID, 'guest_promote', fRow.FileID, 'file', fRow.FileName, 'Moved Guest upload to Personal', 'personal');
   return { success: true };
 }
 
 function handleAdminSetGuestVisibility_(body) {
   requireOwnerAuth_(body);
-  const filesTbl = readTable_(SHEETS.FILES);
+  const filesTbl = readTable_(SHEETS.GUEST_FILES);
   const fRow = findOneInTable_(filesTbl, 'FileID', body.fileId);
-  if (!fRow || fRow.WorkspaceType !== 'guest') throw makeError_('NOT_FOUND', 'Guest file not found.');
-  const vis = ['private', 'unlisted', 'public'].indexOf(body.visibility) !== -1 ? body.visibility : 'private';
-  updateRowObj_(SHEETS.FILES, fRow._rowIndex, filesTbl.headers, fRow, {
-    Visibility: vis, GuestStatus: 'approved', UpdatedAt: new Date().toISOString()
-  });
-  // If owner sets public, create an owner-backed public share if none exists
-  if (vis === 'public') {
-    const now = new Date().toISOString();
-    const shareId = 'shr_' + randomHex_(14);
-    appendRowObj_(SHEETS.SHARES, {
-      ShareID: shareId, ShareToken: randomHex_(24), ResourceID: fRow.FileID, ResourceType: 'file',
-      OwnerID: CONFIG.OWNER_ID, OwnerType: 'owner', Title: fRow.FileName, Visibility: 'public',
-      RequiresKey: 'false', MaxAccessCount: '0', AccessCount: '0', ExpiryPreset: '7d',
-      ExpiryAt: computeExpiryAt_('7d', true), Status: 'active', AllowComments: 'true',
-      CreatedAt: now, UpdatedAt: now, RevokedAt: ''
-    });
-    appendRowObj_(SHEETS.PERMISSIONS, Object.assign({
-      PermissionID: 'prm_' + randomHex_(14), ShareID: shareId, ResourceID: fRow.FileID, ResourceType: 'file',
-      CreatedAt: now, UpdatedAt: now
-    }, normalizeSharePermissions_({ canPreview: true, canDownload: true }, 'viewer')));
+  if (!fRow) throw makeError_('NOT_FOUND', 'Guest file not found.');
+  const vis = body.visibility === 'private' ? 'private' : 'public';
+  const patch = { Visibility: vis, UpdatedAt: new Date().toISOString() };
+  let tok = '';
+  if (vis === 'private' && !fRow.TokenHash) {
+    tok = generateUniqueGuestNumericToken_(filesTbl, readTable_(SHEETS.GUEST_FOLDERS), Date.now());
+    patch.TokenHash = computeGuestTokenHash_(tok);
   }
-  return { success: true };
+  updateRowObj_(SHEETS.GUEST_FILES, fRow._rowIndex, filesTbl.headers, fRow, patch);
+  return { success: true, tokenNumber: tok };
 }
 
 function handleAdminDeleteGuestFile_(body) {
   requireOwnerAuth_(body);
-  const filesTbl = readTable_(SHEETS.FILES);
+  const filesTbl = readTable_(SHEETS.GUEST_FILES);
   const fRow = findOneInTable_(filesTbl, 'FileID', body.fileId);
-  if (!fRow || fRow.WorkspaceType !== 'guest') throw makeError_('NOT_FOUND', 'Guest file not found.');
-  const gid = fRow.OwnerID;
-  permanentlyDeleteFileRecord_(filesTbl, fRow);
-  recalculateGuestUsage_(gid);
+  if (!fRow) throw makeError_('NOT_FOUND', 'Guest file not found.');
+  if (fRow.DriveFileID) deleteDriveItemPermanently_(fRow.DriveFileID, false);
+  deleteRowIndices_(filesTbl.sheet, [fRow._rowIndex]);
   logActivity_('owner', CONFIG.OWNER_ID, 'guest_delete', fRow.FileID, 'file', fRow.FileName, 'Admin deleted guest file', 'guest');
   return { success: true };
 }
 
+function handleAdminDeleteGuestFolder_(body) {
+  requireOwnerAuth_(body);
+  body._ownerOverride = true;
+  return handleGuestDeleteFolder_(body);
+}
+
 function handleAdminRevokeGuestShare_(body) {
   requireOwnerAuth_(body);
-  const sharesTbl = readTable_(SHEETS.SHARES);
-  const share = findOneInTable_(sharesTbl, 'ShareID', body.shareId);
-  if (!share || share.OwnerType !== 'guest') throw makeError_('NOT_FOUND', 'Guest share not found.');
-  revokeShareByRow_(sharesTbl, share, 'owner', CONFIG.OWNER_ID);
   return { success: true };
 }
 
 function handleAdminBlockGuestSession_(body, block) {
   requireOwnerAuth_(body);
-  const gstTbl = readTable_(SHEETS.GUEST_SESSIONS);
-  const gRow = findOneInTable_(gstTbl, 'GuestID', body.guestId);
-  if (!gRow) throw makeError_('NOT_FOUND', 'Guest session not found.');
-  updateRowObj_(SHEETS.GUEST_SESSIONS, gRow._rowIndex, gstTbl.headers, gRow, {
-    Status: block ? 'blocked' : 'active',
-    BlockedReason: block ? String(body.reason || 'Blocked by owner') : ''
-  });
-  if (block) {
-    // Also revoke any shares owned by this guest session
-    const sharesTbl = readTable_(SHEETS.SHARES);
-    sharesTbl.rows.forEach(function(s) {
-      if (s.OwnerType === 'guest' && s.OwnerID === gRow.GuestID && s.Status === 'active') {
-        revokeShareByRow_(sharesTbl, s, 'owner', CONFIG.OWNER_ID);
-      }
-    });
-  }
-  logActivity_('owner', CONFIG.OWNER_ID, block ? 'guest_block' : 'guest_unblock', gRow.GuestID, 'session', gRow.Label, body.reason || '', 'guest');
   return { success: true };
 }
 
@@ -4874,8 +5312,6 @@ function handleGetStorageStats_(body) {
   filesTbl.rows.forEach(function(r) {
     const b = parseInt(r.FileSizeBytes, 10) || parseLegacySizeToBytes_(r.FileSize);
     if (r.WorkspaceType === 'guest') {
-      guestBytes += b;
-      guestCount++;
       return;
     }
     if (r.IsTrash === 'true') {
@@ -4904,6 +5340,16 @@ function handleGetStorageStats_(body) {
         FileSize: formatSizeDisplay_(b),
         CreatedAt: r.CreatedAt
       });
+    }
+  });
+
+  // Read Guest usage from separate GuestFiles table
+  const guestFilesTbl = readTable_(SHEETS.GUEST_FILES);
+  const nowCheckMs = Date.now();
+  guestFilesTbl.rows.forEach(function(gf) {
+    if (!isGuestRowExpired_(gf, nowCheckMs)) {
+      guestBytes += (parseInt(gf.FileSizeBytes, 10) || 0);
+      guestCount++;
     }
   });
 
@@ -5227,46 +5673,23 @@ function runScheduledCleanup() {
       ensureDriveFilePrivateIfUnshared_(res.id, res.type, sharesTbl.rows);
     });
 
-    // 2. Expire guest sessions & clean temporary guest uploads per retention policy
-    const gstTbl = readTable_(SHEETS.GUEST_SESSIONS);
-    const expiredGuestIds = new Set();
-    gstTbl.rows.forEach(function(g) {
-      if (g.Status === 'active' && g.ExpiresAt && new Date(g.ExpiresAt).getTime() <= nowMs) {
-        updateRowObj_(SHEETS.GUEST_SESSIONS, g._rowIndex, gstTbl.headers, g, { Status: 'expired' });
-        g.Status = 'expired';
-        expiredGuests++;
-      }
-      if (g.Status === 'expired' || g.Status === 'blocked') {
-        expiredGuestIds.add(g.GuestID);
-      }
-    });
+    // 2. Clean expired GuestFiles & GuestFolders (permanently delete Drive files/folders + Sheet rows!)
+    const guestPurge = purgeExpiredGuestItems_();
+    cleanedGuestFiles = guestPurge.purgedFiles || 0;
+    expiredGuests = guestPurge.purgedFolders || 0;
 
+    // 3. Personal trash auto-purge after TRASH_RETENTION_DAYS (FIXED v2 Note category check!)
     const filesTbl = readTable_(SHEETS.FILES);
     const notesTbl = readTable_(SHEETS.NOTES);
     const filesToDelete = [];
     const notesToDelete = [];
 
     filesTbl.rows.forEach(function(r) {
-      // Guest temporary retention cleanup (only temporary unapproved guest files in expired sessions)
-      if (r.WorkspaceType === 'guest' && expiredGuestIds.has(r.OwnerID) && r.GuestStatus !== 'approved') {
-        if (r.Category !== 'Note' && r.DriveFileID) {
-          try { DriveApp.getFileById(r.DriveFileID).setTrashed(true); } catch (e) {}
-        }
-        filesToDelete.push(r._rowIndex);
-        if (r.Category === 'Note') {
-          const nr = findOneInTable_(notesTbl, 'FileID', r.FileID);
-          if (nr) notesToDelete.push(nr._rowIndex);
-        }
-        cleanedGuestFiles++;
-        return;
-      }
-
-      // Personal trash auto-purge after TRASH_RETENTION_DAYS (FIXED v2 Note category check!)
       if (r.WorkspaceType === 'personal' && r.IsTrash === 'true' && r.TrashDate) {
         const ageDays = (nowMs - new Date(r.TrashDate).getTime()) / (1000 * 60 * 60 * 24);
         if (ageDays >= CONFIG.TRASH_RETENTION_DAYS) {
           if (r.Category !== 'Note' && r.DriveFileID) {
-            try { DriveApp.getFileById(r.DriveFileID).setTrashed(true); } catch (e) {}
+            deleteDriveItemPermanently_(r.DriveFileID, false);
           }
           filesToDelete.push(r._rowIndex);
           if (r.Category === 'Note') {
@@ -5281,13 +5704,10 @@ function runScheduledCleanup() {
     deleteRowIndices_(filesTbl.sheet, filesToDelete);
     deleteRowIndices_(notesTbl.sheet, notesToDelete);
 
-    // Clean expired guest folders too
     const foldersTbl = readTable_(SHEETS.FOLDERS);
     const foldersToDelete = [];
     foldersTbl.rows.forEach(function(f) {
-      if (f.WorkspaceType === 'guest' && expiredGuestIds.has(f.OwnerID)) {
-        foldersToDelete.push(f._rowIndex);
-      } else if (f.WorkspaceType === 'personal' && f.IsTrash === 'true' && f.TrashDate) {
+      if (f.WorkspaceType === 'personal' && f.IsTrash === 'true' && f.TrashDate) {
         const ageDays = (nowMs - new Date(f.TrashDate).getTime()) / (1000 * 60 * 60 * 24);
         if (ageDays >= CONFIG.TRASH_RETENTION_DAYS) {
           foldersToDelete.push(f._rowIndex);
@@ -5300,7 +5720,7 @@ function runScheduledCleanup() {
       logActivity_(
         'system', 'cleanup_trigger', 'cleanup', '', 'system', 'Scheduled Cleanup',
         'expiredShares=' + expiredShares + ', revokedKeys=' + revokedKeys +
-        ', expiredGuests=' + expiredGuests + ', cleanedGuestFiles=' + cleanedGuestFiles +
+        ', expiredGuestFolders=' + expiredGuests + ', purgedGuestFiles=' + cleanedGuestFiles +
         ', purgedTrash=' + purgedTrashFiles,
         'personal'
       );
@@ -5311,7 +5731,7 @@ function runScheduledCleanup() {
       timestamp: nowIso,
       expiredShares: expiredShares,
       revokedKeys: revokedKeys,
-      expiredGuests: expiredGuests,
+      expiredGuestFolders: expiredGuests,
       cleanedGuestFiles: cleanedGuestFiles,
       purgedTrashFiles: purgedTrashFiles
     };

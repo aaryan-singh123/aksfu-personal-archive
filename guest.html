@@ -1,0 +1,2085 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AKSFU — Guest Sharing Workspace</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+  :root{
+    --bg: #EDEFE8;
+    --surface: #FFFFFF;
+    --surface-2: #E3E6DC;
+    --ink: #16231C;
+    --ink-soft: #47564C;
+    --muted: #7C8A7E;
+    --line: #D3D8CB;
+    --accent: #2F5233;
+    --accent-hov: #24401F;
+    --accent-soft: #DCE6D5;
+    --rust: #A9502C;
+    --rust-soft: #F3DFD3;
+    --gold: #B5872A;
+    --radius-sm: 6px;
+    --radius-md: 12px;
+    --radius-lg: 18px;
+    --shadow-sm: 0 1px 2px rgba(22,35,28,0.06), 0 1px 1px rgba(22,35,28,0.04);
+    --shadow-md: 0 8px 24px rgba(22,35,28,0.10);
+    --font-display: Georgia, 'Iowan Old Style', 'Palatino Linotype', serif;
+    --font-body: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  html[data-theme="dark"]{
+    --bg:#121814; --surface:#1B241D; --surface-2:#232E24; --ink:#EAF0E6; --ink-soft:#B9C4B4;
+    --muted:#7E8C80; --line:#2E3A2F; --accent:#5FAE68; --accent-hov:#79C482; --accent-soft:#20351F;
+    --rust:#E08F63; --rust-soft:#3A2620; --gold:#D9AE55;
+    --shadow-sm: 0 1px 2px rgba(0,0,0,0.3); --shadow-md: 0 8px 24px rgba(0,0,0,0.45);
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--bg); color:var(--ink); font-family:var(--font-body);
+    min-height:100vh; -webkit-font-smoothing:antialiased; transition:background .2s, color .2s;
+  }
+  #app{min-height:100vh; display:flex; flex-direction:column;}
+  button, a.btn, a.ws-pill{font-family:inherit; cursor:pointer;}
+  input, textarea, select{font-family:inherit;}
+  ::selection{background:var(--accent-soft);}
+  :focus-visible{outline:2px solid var(--gold); outline-offset:2px;}
+
+  .field{ text-align:left; margin-bottom:13px; }
+  .field label{ display:block; font-size:12px; color:var(--ink-soft); margin-bottom:6px; font-weight:600; letter-spacing:.3px; }
+  .field input, .field textarea, .field select{
+    width:100%; padding:10px 13px; border:1px solid var(--line); border-radius:var(--radius-sm);
+    background:var(--bg); color:var(--ink); font-size:14px; transition:border-color .15s, box-shadow .15s;
+  }
+  .field input:focus, .field textarea:focus, .field select:focus{ border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft); outline:none; }
+
+  .btn{
+    display:inline-flex; align-items:center; justify-content:center; gap:7px; padding:10px 16px;
+    border-radius:var(--radius-sm); border:1px solid transparent; font-size:13.5px; font-weight:600;
+    letter-spacing:.2px; transition:transform .08s, background .15s; white-space:nowrap; text-decoration:none;
+  }
+  .btn-sm{ padding:6px 11px; font-size:12px; }
+  .btn:active{transform:scale(0.97);}
+  .btn:disabled{opacity:.6; cursor:default;}
+  .btn-primary{ background:var(--accent); color:#fff; }
+  .btn-primary:hover{ background:var(--accent-hov); }
+  .btn-ghost{ background:transparent; border-color:var(--line); color:var(--ink-soft); }
+  .btn-ghost:hover{ background:var(--surface-2); color:var(--ink); }
+  .btn-icon{ padding:8px; border-radius:var(--radius-sm); background:transparent; border:1px solid var(--line); color:var(--ink-soft); display:inline-flex; align-items:center; justify-content:center; }
+  .btn-icon:hover{ background:var(--surface-2); color:var(--ink); }
+  .btn-icon.active{ background:var(--accent); color:#fff; border-color:var(--accent); }
+  .btn-danger{ background:transparent; color:var(--rust); border-color:var(--rust-soft); }
+  .btn-danger:hover{ background:var(--rust-soft); }
+
+  header.topbar{
+    position:sticky; top:0; z-index:20; background:color-mix(in srgb, var(--bg) 92%, transparent);
+    backdrop-filter:blur(8px); border-bottom:1px solid var(--line); padding:12px 22px;
+    display:flex; align-items:center; gap:12px; flex-wrap:wrap;
+  }
+  .logo{ display:flex; align-items:center; gap:10px; flex-shrink:0; cursor:pointer; }
+  .logo .mark{ width:34px; height:34px; border-radius:9px; background:var(--accent); color:#fff; display:flex; align-items:center; justify-content:center; font-family:var(--font-display); font-weight:700; font-size:15px; }
+  .logo .word{ font-family:var(--font-display); font-size:20px; letter-spacing:.5px; }
+  .logo .sub{ display:block; font-size:10px; color:var(--muted); letter-spacing:.6px; text-transform:uppercase; margin-top:-2px; }
+
+  .ws-switcher{
+    display:flex; gap:3px; background:var(--surface); border:1px solid var(--line);
+    border-radius:999px; padding:3px; flex-shrink:0;
+  }
+  .ws-pill{
+    border:none; background:transparent; color:var(--ink-soft); font-size:12px; font-weight:600;
+    padding:5px 12px; border-radius:999px; transition:background .15s, color .15s; text-decoration:none;
+    display:inline-flex; align-items:center;
+  }
+  .ws-pill:hover{ color:var(--ink); background:var(--surface-2); }
+  .ws-pill.active{ background:var(--accent); color:#fff; }
+
+  .search-wrap{ flex:1; min-width:170px; position:relative; display:flex; align-items:center; }
+  .search-wrap .search-ico{ position:absolute; left:12px; top:50%; transform:translateY(-50%); color:var(--muted); pointer-events:none; }
+  .search-wrap input{ width:100%; padding:9px 14px 9px 36px; border-radius:999px; border:1px solid var(--line); background:var(--surface); font-size:13.5px; color:var(--ink); }
+  .search-wrap input:focus{ border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft); outline:none; }
+
+  .topbar-actions{ display:flex; align-items:center; gap:7px; flex-shrink:0; flex-wrap:wrap; }
+
+  .toolbar{ padding:14px 22px 0; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+  .filters{ display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+  .chip{
+    padding:6px 12px; border-radius:999px; border:1px solid var(--line); background:var(--surface);
+    color:var(--ink-soft); font-size:12.5px; font-weight:500; transition:all .15s;
+    display:inline-flex; align-items:center; gap:6px;
+  }
+  .chip:hover{ border-color:var(--ink-soft); }
+  .chip.active{ background:var(--ink); color:var(--bg); border-color:var(--ink); }
+  .chip .count{ font-size:11px; opacity:.68; }
+  .toolbar-right{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .sort-select{
+    padding:6px 10px; border-radius:var(--radius-sm); border:1px solid var(--line);
+    background:var(--surface); color:var(--ink-soft); font-size:12.5px;
+  }
+  .view-toggle{ display:flex; border:1px solid var(--line); border-radius:var(--radius-sm); overflow:hidden; background:var(--surface); }
+  .view-toggle .btn-icon{ border:none; border-radius:0; }
+
+  main{ padding:16px 22px 96px; flex:1; transition:background .15s; }
+  main.drag-active{ background:color-mix(in srgb, var(--accent-soft) 55%, var(--bg)); outline:2px dashed var(--accent); outline-offset:-10px; }
+
+  .token-access-bar{
+    background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-md);
+    padding:12px 15px; margin-bottom:14px; display:flex; align-items:center; justify-content:space-between;
+    gap:12px; flex-wrap:wrap; box-shadow:var(--shadow-sm);
+  }
+  .token-access-form{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; flex:1; }
+  .token-access-form input{
+    padding:8px 12px; border:1px solid var(--line); border-radius:var(--radius-sm);
+    background:var(--bg); color:var(--ink); font-family:var(--font-mono); font-size:14px;
+    letter-spacing:2px; width:205px; max-width:100%;
+  }
+  .token-access-form input::placeholder{ letter-spacing:0; font-size:12.5px; font-family:var(--font-body); }
+  .token-access-form input:focus{ border-color:var(--accent); outline:none; box-shadow:0 0 0 3px var(--accent-soft); }
+
+  .info-banner{
+    background:var(--accent-soft); color:var(--accent); border:1px solid var(--line);
+    border-radius:var(--radius-sm); padding:9px 14px; font-size:12.5px;
+    display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;
+    margin-bottom:14px;
+  }
+  .subbar{
+    display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;
+    margin-bottom:14px; padding-bottom:10px; border-bottom:1px solid var(--line);
+  }
+  .breadcrumbs{ display:flex; align-items:center; gap:4px; flex-wrap:wrap; font-size:13px; color:var(--muted); }
+  .crumb-btn{
+    background:none; border:none; color:var(--ink-soft); font-size:13px; font-weight:600;
+    padding:3px 7px; border-radius:var(--radius-sm);
+  }
+  .crumb-btn:hover{ background:var(--surface-2); color:var(--ink); }
+  .crumb-btn.active{ color:var(--accent); background:var(--accent-soft); }
+
+  .section-heading{
+    font-size:12px; text-transform:uppercase; letter-spacing:.7px; color:var(--muted);
+    font-weight:700; margin:10px 0 10px; display:flex; align-items:center; justify-content:space-between; gap:8px;
+  }
+
+  .file-grid{ display:grid; grid-template-columns:repeat(auto-fill, minmax(238px, 1fr)); gap:14px; }
+  .file-grid.list{ grid-template-columns:1fr; gap:8px; }
+
+  .file-card, .folder-card{
+    background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-md);
+    padding:14px; box-shadow:var(--shadow-sm); display:flex; flex-direction:column; gap:9px;
+    transition:transform .15s, box-shadow .15s, border-color .15s; position:relative;
+  }
+  .file-card:hover, .folder-card:hover{ transform:translateY(-2px); box-shadow:var(--shadow-md); border-color:var(--muted); }
+  .file-card.private-card, .folder-card.private-card{ border-color:color-mix(in srgb, var(--gold) 55%, var(--line)); }
+
+  .card-top{ display:flex; align-items:flex-start; justify-content:space-between; gap:8px; }
+  .file-icon{
+    width:40px; height:40px; border-radius:10px; display:flex; align-items:center; justify-content:center;
+    background:var(--surface-2); color:var(--accent); flex-shrink:0;
+  }
+  .file-icon.PDF{ background:var(--rust-soft); color:var(--rust); }
+  .file-icon.Image{ background:var(--accent-soft); color:var(--accent); }
+  .file-icon.Note{ background:#F3ECC8; color:var(--gold); }
+  .file-icon.Voice{ background:#E6DEF3; color:#5F4392; }
+
+  .badge-strip{ display:flex; align-items:center; gap:5px; flex-wrap:wrap; justify-content:flex-end; }
+  .badge{
+    display:inline-flex; align-items:center; gap:4px; padding:3px 7px; border-radius:999px;
+    font-size:10.5px; font-weight:700; background:var(--surface-2); color:var(--ink-soft);
+  }
+  .badge.ok{ background:var(--accent-soft); color:var(--accent); }
+  .badge.priv{ background:#F3ECC8; color:#7A5710; }
+  html[data-theme="dark"] .badge.priv{ background:#382E15; color:#E8C66D; }
+  .badge.edit{ background:color-mix(in srgb, var(--accent) 14%, var(--surface-2)); color:var(--accent); }
+  .badge.warn{ background:var(--rust-soft); color:var(--rust); }
+
+  .file-name{ font-weight:600; font-size:14.5px; line-height:1.3; word-break:break-word; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .file-desc{ font-size:12.5px; color:var(--ink-soft); line-height:1.4; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; min-height:17px; }
+  .tags-row{ display:flex; gap:5px; flex-wrap:wrap; }
+  .tag-pill{
+    font-size:10.5px; background:var(--bg); border:1px solid var(--line); color:var(--ink-soft);
+    padding:2px 7px; border-radius:999px; cursor:pointer;
+  }
+  .file-meta{ font-size:11.5px; color:var(--muted); display:flex; justify-content:space-between; gap:8px; margin-top:auto; padding-top:4px; flex-wrap:wrap; }
+  .card-actions{ display:flex; gap:6px; border-top:1px solid var(--surface-2); padding-top:9px; align-items:center; flex-wrap:wrap; }
+
+  .file-grid.list .file-card, .file-grid.list .folder-card{
+    flex-direction:row; align-items:center; padding:11px 14px; gap:12px; flex-wrap:wrap;
+  }
+  .file-grid.list .file-icon{ width:36px; height:36px; }
+  .file-grid.list .row-main{ flex:1; min-width:180px; }
+  .file-grid.list .file-desc{ -webkit-line-clamp:1; min-height:0; }
+  .file-grid.list .file-meta{ margin-top:0; padding-top:0; }
+  .file-grid.list .card-actions{ border-top:none; padding-top:0; margin-left:auto; }
+
+  .empty-state{ text-align:center; padding:64px 20px; color:var(--muted); max-width:440px; margin:0 auto; }
+  .empty-state h3{ color:var(--ink); font-family:var(--font-display); margin:12px 0 6px; font-weight:400; font-size:20px; }
+
+  .overlay{
+    position:fixed; inset:0; background:rgba(15,24,18,0.50); backdrop-filter:blur(3px);
+    display:flex; align-items:center; justify-content:center; padding:18px; z-index:40; overflow-y:auto;
+  }
+  .modal{
+    width:100%; max-width:520px; background:var(--surface); border-radius:var(--radius-lg);
+    padding:22px; box-shadow:var(--shadow-md); border:1px solid var(--line); max-height:92vh; overflow-y:auto;
+  }
+  .modal.lg{ max-width:740px; }
+  .modal.xl{ max-width:920px; }
+  .modal h2{ font-family:var(--font-display); margin:0 0 14px; font-size:21px; font-weight:400; display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  .modal-actions{ display:flex; justify-content:flex-end; gap:8px; margin-top:16px; flex-wrap:wrap; }
+
+  .seg-group{ display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .seg-btn{
+    padding:10px 12px; border:1px solid var(--line); border-radius:var(--radius-sm);
+    background:var(--bg); color:var(--ink-soft); text-align:left; transition:all .15s;
+    display:flex; flex-direction:column; gap:2px;
+  }
+  .seg-btn strong{ font-size:13px; color:var(--ink); }
+  .seg-btn span{ font-size:11px; color:var(--muted); }
+  .seg-btn.active{ border-color:var(--accent); background:var(--accent-soft); box-shadow:0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent); }
+  .seg-btn.active strong{ color:var(--accent); }
+
+  .token-gen-box{
+    background:var(--accent-soft); border:1px dashed var(--accent); border-radius:var(--radius-sm);
+    padding:11px 13px; margin:10px 0 14px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;
+  }
+  .token-digits{
+    font-family:var(--font-mono); font-size:22px; font-weight:700; letter-spacing:4px; color:var(--accent);
+  }
+  .token-popup-card{ text-align:center; padding:10px 4px; }
+  .token-popup-code{
+    display:inline-block; margin:12px 0; padding:14px 28px; border-radius:var(--radius-md);
+    background:var(--accent-soft); border:2px dashed var(--accent); color:var(--accent);
+    font-family:var(--font-mono); font-size:34px; font-weight:800; letter-spacing:8px;
+  }
+
+  .dropzone{
+    border:2px dashed var(--line); border-radius:var(--radius-md); padding:22px 16px;
+    text-align:center; cursor:pointer; transition:border-color .15s, background .15s; margin-bottom:13px;
+  }
+  .dropzone.dragover{ border-color:var(--accent); background:var(--accent-soft); }
+  .dropzone p{ margin:6px 0 0; font-size:13px; color:var(--ink-soft); }
+  .dropzone .chosen{ color:var(--accent); font-weight:600; margin-top:6px; font-size:13px; word-break:break-all; }
+
+  #uploadQueuePanel{
+    position:fixed; right:18px; bottom:18px; width:340px; max-width:calc(100vw - 36px);
+    background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-md);
+    box-shadow:var(--shadow-md); z-index:45; display:none; overflow:hidden;
+  }
+  #uploadQueuePanel.show{ display:block; }
+  .uq-head{
+    padding:10px 13px; background:var(--surface-2); border-bottom:1px solid var(--line);
+    display:flex; align-items:center; justify-content:space-between; font-size:13px; font-weight:600;
+  }
+  .uq-body{ max-height:240px; overflow-y:auto; padding:8px; display:flex; flex-direction:column; gap:6px; }
+  .queue-item{
+    border:1px solid var(--line); border-radius:var(--radius-sm); padding:8px 10px;
+    background:var(--bg); font-size:12px; display:flex; flex-direction:column; gap:5px;
+  }
+  .queue-item-top{ display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  .queue-progress{ height:5px; border-radius:4px; background:var(--surface-2); overflow:hidden; }
+  .queue-progress > i{ display:block; height:100%; background:var(--accent); transition:width .18s; }
+  .queue-progress.err > i{ background:var(--rust); }
+
+  .color-dots{ display:flex; gap:8px; flex-wrap:wrap; }
+  .color-dot{ width:26px; height:26px; border-radius:50%; border:2px solid transparent; cursor:pointer; }
+  .color-dot.active{ border-color:var(--ink); transform:scale(1.1); }
+
+  .md-toolbar{ display:flex; gap:4px; flex-wrap:wrap; margin-bottom:6px; }
+  .md-btn{ padding:4px 8px; font-size:12px; border:1px solid var(--line); background:var(--bg); color:var(--ink-soft); border-radius:4px; }
+  .md-btn:hover{ background:var(--surface-2); color:var(--ink); }
+  .md-rendered{
+    font-size:14.5px; line-height:1.7; background:var(--bg); border:1px solid var(--line);
+    border-radius:var(--radius-sm); padding:14px; min-height:180px; overflow-wrap:break-word;
+  }
+  .md-rendered pre{ background:var(--surface-2); padding:10px; border-radius:6px; overflow:auto; }
+  .md-rendered code{ font-family:var(--font-mono); font-size:13px; background:var(--surface-2); padding:1px 4px; border-radius:4px; }
+
+  .preview-frame{
+    width:100%; min-height:420px; max-height:70vh; background:var(--bg); border:1px solid var(--line);
+    border-radius:var(--radius-sm); display:flex; align-items:center; justify-content:center; overflow:auto; padding:12px;
+  }
+  .preview-frame img{ max-width:100%; max-height:66vh; border-radius:6px; }
+  .preview-frame iframe{ width:100%; height:62vh; border:none; }
+  .preview-frame pre{ width:100%; margin:0; text-align:left; white-space:pre-wrap; font-family:var(--font-mono); font-size:13px; }
+
+  .spin{ display:inline-block; width:15px; height:15px; border:2px solid rgba(255,255,255,0.35); border-top-color:#fff; border-radius:50%; animation:sp .7s linear infinite; }
+  .spin.dark{ border-color:rgba(0,0,0,0.12); border-top-color:var(--accent); }
+  @keyframes sp{to{transform:rotate(360deg);}}
+  #toast{
+    position:fixed; bottom:24px; left:50%; transform:translateX(-50%) translateY(16px);
+    background:var(--ink); color:var(--bg); padding:10px 18px; border-radius:999px;
+    font-size:13.5px; opacity:0; pointer-events:none; transition:opacity .2s, transform .2s;
+    z-index:80; box-shadow:var(--shadow-md); max-width:92vw; text-align:center;
+  }
+  #toast.show{ opacity:1; transform:translateX(-50%) translateY(0); }
+
+  @media (max-width:600px){
+    header.topbar{ padding:11px 14px; }
+    .toolbar{ padding:12px 14px 0; }
+    main{ padding:14px 14px 96px; }
+    .logo .word{ font-size:17px; }
+    .seg-group{ grid-template-columns:1fr; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div class="logo" id="logoHomeBtn" title="Return to Guest Root">
+      <div class="mark">A</div>
+      <div><span class="word">AKSFU</span><span class="sub">Guest Sharing</span></div>
+    </div>
+
+    <div class="ws-switcher" role="navigation" aria-label="Workspaces">
+      <a href="personal.html" class="ws-pill" id="wsTabPersonal">Personal</a>
+      <button type="button" class="ws-pill active" id="wsTabGuest">Guest</button>
+    </div>
+
+    <div class="search-wrap">
+      <svg class="search-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+      <input type="text" id="searchInput" placeholder="Search public files, folders, tags...">
+    </div>
+
+    <div class="topbar-actions">
+      <button type="button" class="btn btn-ghost btn-sm" id="newFolderBtn">+ Folder</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="noteBtn">+ Note</button>
+      <button type="button" class="btn btn-primary" id="uploadBtn">+ Upload</button>
+      <button type="button" class="btn-icon" id="themeBtn" title="Toggle Dark Mode" aria-label="Toggle Dark Mode">🌙</button>
+      <button type="button" class="btn-icon" id="refreshBtn" title="Refresh" aria-label="Refresh">↻</button>
+    </div>
+  </header>
+
+  <div class="toolbar">
+    <div class="filters" id="filterChips">
+      <button type="button" class="chip active" data-cat="All">All <span class="count" id="cnt-All">0</span></button>
+      <button type="button" class="chip" data-cat="Image">Images <span class="count" id="cnt-Image">0</span></button>
+      <button type="button" class="chip" data-cat="Doc">Docs <span class="count" id="cnt-Doc">0</span></button>
+      <button type="button" class="chip" data-cat="PDF">PDF <span class="count" id="cnt-PDF">0</span></button>
+      <button type="button" class="chip" data-cat="Note">Notes <span class="count" id="cnt-Note">0</span></button>
+      <button type="button" class="chip" data-cat="Voice">Voice <span class="count" id="cnt-Voice">0</span></button>
+      <button type="button" class="chip" data-cat="Other">Other <span class="count" id="cnt-Other">0</span></button>
+    </div>
+    <div class="toolbar-right">
+      <div class="filters" id="tagChips"></div>
+      <select class="sort-select" id="sortSelect" aria-label="Sort items">
+        <option value="newest">Newest first</option>
+        <option value="oldest">Oldest first</option>
+        <option value="name_asc">Name A–Z</option>
+        <option value="name_desc">Name Z–A</option>
+        <option value="size_desc">Largest first</option>
+        <option value="expiring">Expiring soon</option>
+      </select>
+      <div class="view-toggle">
+        <button type="button" class="btn-icon active" id="gridViewBtn" aria-label="Grid view"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg></button>
+        <button type="button" class="btn-icon" id="listViewBtn" aria-label="List view"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M3 12h18"/><path d="M3 18h18"/></svg></button>
+      </div>
+    </div>
+  </div>
+
+  <main id="dropMainArea">
+    <!-- PRIVATE TOKEN ACCESS BAR -->
+    <div class="token-access-bar">
+      <form class="token-access-form" id="tokenUnlockForm">
+        <span style="font-size:13px; font-weight:600; color:var(--ink);">🔑 Private Share Access</span>
+        <input type="text" id="tokenUnlockInput" inputmode="numeric" maxlength="5" placeholder="Enter 4-digit token number" aria-label="Enter token number">
+        <button type="submit" class="btn btn-primary btn-sm" id="tokenUnlockBtn">Open Token</button>
+      </form>
+      <div id="unlockedStatusWrap" style="display:none; align-items:center; gap:8px; flex-wrap:wrap;">
+        <span class="badge priv" id="unlockedBadgeText">🔓 Unlocked</span>
+        <button type="button" class="btn btn-ghost btn-sm" id="clearUnlockedBtn">Hide Private</button>
+      </div>
+    </div>
+
+    <div id="folderContextBanner"></div>
+
+    <div class="subbar">
+      <div class="breadcrumbs" id="breadcrumbs"></div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;" id="subbarActions"></div>
+    </div>
+
+    <div id="loadingState" style="text-align:center; padding:54px;"><div class="spin dark" style="margin:0 auto;"></div></div>
+
+    <div id="unlockedSection" style="display:none; margin-bottom:22px;">
+      <div class="section-heading">
+        <span>🔓 Unlocked Private Content</span>
+      </div>
+      <div id="unlockedGrid" class="file-grid"></div>
+    </div>
+
+    <div id="publicSectionHeading" class="section-heading" style="display:none;">
+      <span id="publicHeadingLabel">🌐 Public Guest Directory</span>
+    </div>
+    <div id="emptyState" class="empty-state" style="display:none;">
+      <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+      <h3 id="emptyTitle">No public guest uploads yet</h3>
+      <p id="emptySub">Upload files, folders, or notes as Public for everyone to see, or choose Private to get a 4-digit access token.</p>
+    </div>
+    <div id="fileGrid" class="file-grid"></div>
+  </main>
+</div>
+
+<!-- UPLOAD MODAL -->
+<div class="overlay" id="uploadOverlay" style="display:none;">
+  <div class="modal lg">
+    <h2>Upload to Guest Mode <button type="button" class="btn-icon" id="closeUploadBtn">✕</button></h2>
+    <div id="uploadFolderInheritBanner" style="display:none;" class="info-banner"></div>
+
+    <div class="dropzone" id="dropZone">
+      <div style="font-size:13px; color:var(--ink-soft);" id="dropzoneText">Drop files here, or pick files / an entire folder</div>
+      <div style="display:flex; justify-content:center; gap:8px; margin-top:10px; flex-wrap:wrap;">
+        <button type="button" class="btn btn-ghost btn-sm" id="pickFilesBtn">Choose File(s)</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="pickFolderBtn">Upload Folder</button>
+      </div>
+      <div class="chosen" id="chosenFileName"></div>
+      <input type="file" id="fileInput" multiple style="display:none;">
+      <input type="file" id="folderInput" webkitdirectory directory multiple style="display:none;">
+    </div>
+
+    <div class="field">
+      <label for="upTitleInput" id="upTitleLabel">Name / Title</label>
+      <input type="text" id="upTitleInput" placeholder="e.g. Project Photos or Notes.pdf">
+    </div>
+    <div class="field">
+      <label for="upDescInput">Description</label>
+      <textarea id="upDescInput" rows="2" placeholder="Optional description..."></textarea>
+    </div>
+    <div class="field">
+      <label for="upTagsInput">Tags (comma separated)</label>
+      <input type="text" id="upTagsInput" placeholder="e.g. work, design, urgent">
+    </div>
+
+    <!-- ROOT-ONLY SHARING OPTIONS -->
+    <div id="upShareControlsWrap">
+      <div class="field">
+        <label for="upTimelineSelect">Auto-Delete Timeline (permanently removes from Drive &amp; Sheet after expiry)</label>
+        <select id="upTimelineSelect">
+          <option value="5m">5 minutes</option>
+          <option value="10m">10 minutes</option>
+          <option value="1h">1 hour</option>
+          <option value="24h" selected>24 hours</option>
+          <option value="7d">1 week</option>
+          <option value="1M">1 month</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label>Visibility</label>
+        <div class="seg-group" id="upVisGroup">
+          <button type="button" class="seg-btn active" data-vis="public">
+            <strong>🌐 Public</strong>
+            <span>Visible to everyone in Guest Mode</span>
+          </button>
+          <button type="button" class="seg-btn" data-vis="private">
+            <strong>🔒 Private</strong>
+            <span>Hidden; opens only with token number</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="token-gen-box" id="upPrivateTokenBox" style="display:none;">
+        <div>
+          <div style="font-size:11.5px; color:var(--accent); font-weight:700;">Generated Private Token Number</div>
+          <div class="token-digits" id="upTokenDisplay">....</div>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" id="upCopyTokenBtn">📋 Copy</button>
+      </div>
+
+      <div class="field">
+        <label>Permission</label>
+        <div class="seg-group" id="upPermGroup">
+          <button type="button" class="seg-btn active" data-perm="view">
+            <strong>👁️ View Only</strong>
+            <span>Others can view &amp; download only</span>
+          </button>
+          <button type="button" class="seg-btn" data-perm="edit">
+            <strong>✏️ Editable</strong>
+            <span>Anyone with access can edit, add &amp; delete</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="modalQueueList" class="uq-body" style="display:none; padding:0; margin-bottom:10px;"></div>
+    <div style="font-size:11.5px; color:var(--muted);">Max 5 MB per file in Guest Mode (executable scripts blocked).</div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-ghost" id="cancelUploadBtn">Cancel</button>
+      <button type="button" class="btn btn-primary" id="submitUploadBtn">Upload Now</button>
+    </div>
+  </div>
+</div>
+
+<!-- FOLDER CREATE / EDIT MODAL -->
+<div class="overlay" id="folderOverlay" style="display:none;">
+  <div class="modal">
+    <h2 id="folderModalTitle">New Guest Folder <button type="button" class="btn-icon" id="closeFolderBtn">✕</button></h2>
+    <div id="folderInheritBanner" style="display:none;" class="info-banner"></div>
+    <form id="folderForm">
+      <div class="field">
+        <label for="folderNameInput">Folder Name</label>
+        <input type="text" id="folderNameInput" required placeholder="e.g. Shared Docs">
+      </div>
+      <div class="field">
+        <label for="folderDescInput">Description</label>
+        <textarea id="folderDescInput" rows="2" placeholder="What's inside this folder..."></textarea>
+      </div>
+      <div class="field">
+        <label for="folderTagsInput">Tags</label>
+        <input type="text" id="folderTagsInput" placeholder="e.g. team, notes">
+      </div>
+      <div class="field">
+        <label>Folder Color</label>
+        <div class="color-dots" id="folderColorDots">
+          <button type="button" class="color-dot active" data-col="#2F5233" style="background:#2F5233;"></button>
+          <button type="button" class="color-dot" data-col="#A9502C" style="background:#A9502C;"></button>
+          <button type="button" class="color-dot" data-col="#B5872A" style="background:#B5872A;"></button>
+          <button type="button" class="color-dot" data-col="#2B5B84" style="background:#2B5B84;"></button>
+          <button type="button" class="color-dot" data-col="#6B4C8A" style="background:#6B4C8A;"></button>
+        </div>
+      </div>
+
+      <div id="fldShareControlsWrap">
+        <div class="field">
+          <label for="fldTimelineSelect">Auto-Delete Timeline</label>
+          <select id="fldTimelineSelect">
+            <option value="5m">5 minutes</option>
+            <option value="10m">10 minutes</option>
+            <option value="1h">1 hour</option>
+            <option value="24h" selected>24 hours</option>
+            <option value="7d">1 week</option>
+            <option value="1M">1 month</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Visibility</label>
+          <div class="seg-group" id="fldVisGroup">
+            <button type="button" class="seg-btn active" data-vis="public"><strong>🌐 Public</strong><span>Visible to all visitors</span></button>
+            <button type="button" class="seg-btn" data-vis="private"><strong>🔒 Private</strong><span>Hidden behind 4-digit token</span></button>
+          </div>
+        </div>
+        <div class="token-gen-box" id="fldPrivateTokenBox" style="display:none;">
+          <div>
+            <div style="font-size:11.5px; color:var(--accent); font-weight:700;">Generated Private Token Number</div>
+            <div class="token-digits" id="fldTokenDisplay">....</div>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="fldCopyTokenBtn">📋 Copy</button>
+        </div>
+        <div class="field">
+          <label>Permission</label>
+          <div class="seg-group" id="fldPermGroup">
+            <button type="button" class="seg-btn active" data-perm="view"><strong>👁️ View Only</strong><span>View &amp; ZIP download only</span></button>
+            <button type="button" class="seg-btn" data-perm="edit"><strong>✏️ Editable</strong><span>Anyone can add, rename &amp; delete</span></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="cancelFolderBtn">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="saveFolderBtn">Save Folder</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- NOTE CREATE / EDIT MODAL -->
+<div class="overlay" id="noteOverlay" style="display:none;">
+  <div class="modal lg">
+    <h2 id="noteModalTitle">New Guest Note <button type="button" class="btn-icon" id="closeNoteBtn">✕</button></h2>
+    <div id="noteInheritBanner" style="display:none;" class="info-banner"></div>
+    <form id="noteForm">
+      <div class="field">
+        <label for="noteTitleInput">Title</label>
+        <input type="text" id="noteTitleInput" required placeholder="Note title">
+      </div>
+      <div class="field">
+        <label style="display:flex; justify-content:space-between; align-items:center;">
+          <span>Content (Markdown)</span>
+          <button type="button" class="btn btn-ghost btn-sm" id="notePreviewToggleBtn">Preview</button>
+        </label>
+        <div class="md-toolbar" id="noteMdToolbar">
+          <button type="button" class="md-btn" data-md="bold">B</button>
+          <button type="button" class="md-btn" data-md="italic">I</button>
+          <button type="button" class="md-btn" data-md="h1">H1</button>
+          <button type="button" class="md-btn" data-md="list">• List</button>
+          <button type="button" class="md-btn" data-md="check">☑ Task</button>
+          <button type="button" class="md-btn" data-md="code">Code</button>
+        </div>
+        <textarea id="noteContentInput" rows="7" placeholder="Write your note here..."></textarea>
+        <div id="noteSplitPreview" class="md-rendered" style="display:none;"></div>
+      </div>
+      <div class="field">
+        <label for="noteTagsInput">Tags</label>
+        <input type="text" id="noteTagsInput" placeholder="e.g. info, readme">
+      </div>
+
+      <div id="noteShareControlsWrap">
+        <div class="field">
+          <label for="noteTimelineSelect">Auto-Delete Timeline</label>
+          <select id="noteTimelineSelect">
+            <option value="5m">5 minutes</option>
+            <option value="10m">10 minutes</option>
+            <option value="1h">1 hour</option>
+            <option value="24h" selected>24 hours</option>
+            <option value="7d">1 week</option>
+            <option value="1M">1 month</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Visibility</label>
+          <div class="seg-group" id="noteVisGroup">
+            <button type="button" class="seg-btn active" data-vis="public"><strong>🌐 Public</strong><span>Visible to everyone in Guest Mode</span></button>
+            <button type="button" class="seg-btn" data-vis="private"><strong>🔒 Private</strong><span>Requires token number to view</span></button>
+          </div>
+        </div>
+        <div class="token-gen-box" id="notePrivateTokenBox" style="display:none;">
+          <div>
+            <div style="font-size:11.5px; color:var(--accent); font-weight:700;">Generated Private Token Number</div>
+            <div class="token-digits" id="noteTokenDisplay">....</div>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="noteCopyTokenBtn">📋 Copy</button>
+        </div>
+        <div class="field">
+          <label>Permission</label>
+          <div class="seg-group" id="notePermGroup">
+            <button type="button" class="seg-btn active" data-perm="view"><strong>👁️ View Only</strong><span>View &amp; export only</span></button>
+            <button type="button" class="seg-btn" data-perm="edit"><strong>✏️ Editable</strong><span>Anyone can edit or delete</span></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="cancelNoteBtn">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="saveNoteBtn">Save Note</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- EDIT FILE METADATA MODAL (Editable files only) -->
+<div class="overlay" id="editFileOverlay" style="display:none;">
+  <div class="modal">
+    <h2>Edit File Details <button type="button" class="btn-icon" id="closeEditFileBtn">✕</button></h2>
+    <form id="editFileForm">
+      <div class="field"><label for="editFileNameInput">File Name</label><input type="text" id="editFileNameInput" required></div>
+      <div class="field"><label for="editFileDescInput">Description</label><textarea id="editFileDescInput" rows="3"></textarea></div>
+      <div class="field"><label for="editFileTagsInput">Tags</label><input type="text" id="editFileTagsInput"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="cancelEditFileBtn">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="saveEditFileBtn">Save Changes</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- PREVIEW & DETAIL MODAL -->
+<div class="overlay" id="previewOverlay" style="display:none;">
+  <div class="modal xl">
+    <h2 id="previewTitle">Preview <button type="button" class="btn-icon" id="closePreviewBtn">✕</button></h2>
+    <div id="previewMetaStrip" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px; font-size:12px; color:var(--muted);"></div>
+    <div class="preview-frame" id="previewFrame"></div>
+    <div class="modal-actions" id="previewActions"></div>
+  </div>
+</div>
+
+<!-- ONE-TIME PRIVATE TOKEN POPUP -->
+<div class="overlay" id="oneTimeTokenOverlay" style="display:none;">
+  <div class="modal" style="max-width:420px;">
+    <h2>🔒 Private Token Created</h2>
+    <div class="token-popup-card">
+      <div style="font-size:14px; color:var(--ink-soft);">Your token number is:</div>
+      <div class="token-popup-code" id="oneTimeTokenValue">0000</div>
+      <p style="font-size:12.5px; color:var(--rust); margin:6px 0 14px;">
+        Copy this token number now and share it only with people who should access this upload. After clicking Close, this popup will not appear again.
+      </p>
+      <div style="display:flex; justify-content:center; gap:10px;">
+        <button type="button" class="btn btn-primary" id="oneTimeCopyBtn">📋 Copy Token</button>
+        <button type="button" class="btn btn-ghost" id="oneTimeCloseBtn">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- DELETE CONFIRM MODAL -->
+<div class="overlay" id="confirmOverlay" style="display:none;">
+  <div class="modal" style="max-width:430px;">
+    <h2 id="confirmTitle">Confirm Permanent Delete</h2>
+    <p id="confirmBody" style="font-size:13.5px; color:var(--ink-soft); line-height:1.5; margin:0 0 14px;"></p>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-ghost" id="confirmCancelBtn">Cancel</button>
+      <button type="button" class="btn btn-danger" id="confirmOkBtn">Delete Permanently</button>
+    </div>
+  </div>
+</div>
+
+<!-- FLOATING UPLOAD QUEUE -->
+<div id="uploadQueuePanel">
+  <div class="uq-head">
+    <span id="uqSummary">Uploads (0/0)</span>
+    <div style="display:flex; gap:6px;">
+      <button type="button" class="btn btn-ghost btn-sm" id="uqClearBtn" style="padding:2px 8px;">Clear</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="uqHideBtn" style="padding:2px 8px;">—</button>
+    </div>
+  </div>
+  <div class="uq-body" id="floatingQueueList"></div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+(() => {
+  'use strict';
+
+  const API_URL = 'https://script.google.com/macros/s/AKfycbx_P8Mte5wurNEKXQ9vrNxdq95UXvQFb0upDxAE2fVMZRdReZp1hWB7ME94jQc17cYI/exec';
+  const MAX_GUEST_BYTES = 5 * 1024 * 1024;
+  const BLOCKED_GUEST_EXT = new Set(['exe','bat','cmd','sh','ps1','vbs','vbe','js','jse','wsf','wsh','msi','msp','dll','scr','hta','com','pif','lnk','cpl','reg']);
+
+  const $ = id => document.getElementById(id);
+  const clientId = (() => {
+    let cid = localStorage.getItem('aksfu_guest_cid');
+    if(!cid){ cid = 'gc_' + Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem('aksfu_guest_cid', cid); }
+    return cid;
+  })();
+
+  // State
+  let currentFolderId = 'root';
+  let activeFolderObj = null;
+  let breadcrumbs = [];
+  let publicFolders = [];
+  let publicFiles = [];
+  let unlockedFolders = [];
+  let unlockedFiles = [];
+  let unlockedTokenMap = {}; // FolderID/FileID -> accessToken (kept ONLY in tab memory)
+  let currentUnlockedTokens = []; // array of token strings unlocked in this visit
+  let activeCategory = 'All';
+  let activeTag = null;
+  let searchQuery = '';
+  let sortOrder = 'newest';
+  let viewMode = localStorage.getItem('aksfu_guest_view') || 'grid';
+  let pendingRawFiles = [];
+  let uploadQueue = [];
+  let uploadProcessing = false;
+  let activeUploadFolderMeta = null;
+
+  // Theme sync
+  function applyTheme(dark){
+    if(dark) document.documentElement.setAttribute('data-theme', 'dark');
+    else document.documentElement.removeAttribute('data-theme');
+    $('themeBtn').textContent = dark ? '☀️' : '🌙';
+  }
+  applyTheme(localStorage.getItem('aksfu_dark') === 'true');
+  $('themeBtn').addEventListener('click', () => {
+    const next = document.documentElement.getAttribute('data-theme') !== 'dark';
+    localStorage.setItem('aksfu_dark', next ? 'true' : 'false');
+    applyTheme(next);
+  });
+
+  function showToast(msg, isError){
+    const t = $('toast');
+    t.textContent = msg;
+    t.style.background = isError ? 'var(--rust)' : 'var(--ink)';
+    t.style.color = isError ? '#fff' : 'var(--bg)';
+    t.classList.add('show');
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => t.classList.remove('show'), 3400);
+  }
+
+  function escapeHtml(s){
+    return String(s == null ? '' : s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+  }
+  function formatBytes(b){
+    const n = Number(b) || 0;
+    if(n < 1024) return n + ' B';
+    if(n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+    return (n / (1024 * 1024)).toFixed(2) + ' MB';
+  }
+  function formatTimeRemaining(expiresAt){
+    if(!expiresAt) return '';
+    const diff = new Date(expiresAt).getTime() - Date.now();
+    if(diff <= 0) return 'Expired';
+    const mins = Math.floor(diff / 60000);
+    if(mins < 60) return Math.max(1, mins) + 'm left';
+    const hrs = Math.floor(mins / 60);
+    if(hrs < 24) return hrs + 'h left';
+    const days = Math.floor(hrs / 24);
+    return days + 'd left';
+  }
+  function fileToBase64(file){
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result.split(',')[1]);
+      r.onerror = () => reject(new Error('File read failed'));
+      r.readAsDataURL(file);
+    });
+  }
+  function b64ToBlob(b64, mime){
+    const bin = atob(b64);
+    const arr = new Uint8Array(bin.length);
+    for(let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return new Blob([arr], { type: mime || 'application/octet-stream' });
+  }
+  function triggerDownload(blob, name){
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+  function genLocal4DigitFallback(){
+    return String(Math.floor(1000 + Math.random() * 9000));
+  }
+
+  function mdToHtml(md){
+    const raw = String(md || '');
+    const esc = escapeHtml(raw);
+    const lines = esc.split('\n');
+    const out = [];
+    let inList = false;
+    let inCode = false;
+    let codeBuf = [];
+    const inline = s => s
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/\*([^*]+)\*/g, '<em>$1</em>');
+    for(let i = 0; i < lines.length; i++){
+      const line = lines[i];
+      if(/^```/.test(line.trim())){
+        if(inList){ out.push('</ul>'); inList = false; }
+        if(!inCode){ inCode = true; codeBuf = []; }
+        else { out.push('<pre><code>' + codeBuf.join('\n') + '</code></pre>'); inCode = false; }
+        continue;
+      }
+      if(inCode){ codeBuf.push(line); continue; }
+      const chk = line.match(/^\s*-\s*\[( |x|X)\]\s+(.*)$/);
+      if(chk){
+        if(!inList){ out.push('<ul style="list-style:none;padding-left:4px;">'); inList = true; }
+        out.push(`<li><input type="checkbox" disabled ${chk[1].toLowerCase()==='x'?'checked':''}> ${inline(chk[2])}</li>`);
+        continue;
+      }
+      const ul = line.match(/^\s*[-*]\s+(.*)$/);
+      if(ul){
+        if(!inList){ out.push('<ul>'); inList = true; }
+        out.push('<li>' + inline(ul[1]) + '</li>');
+        continue;
+      }
+      if(inList){ out.push('</ul>'); inList = false; }
+      if(/^###\s+/.test(line)) out.push('<h3>' + inline(line.replace(/^###\s+/, '')) + '</h3>');
+      else if(/^##\s+/.test(line)) out.push('<h2>' + inline(line.replace(/^##\s+/, '')) + '</h2>');
+      else if(/^#\s+/.test(line)) out.push('<h1>' + inline(line.replace(/^#\s+/, '')) + '</h1>');
+      else if(!line.trim()) out.push('<br>');
+      else out.push('<p style="margin:6px 0;">' + inline(line) + '</p>');
+    }
+    if(inList) out.push('</ul>');
+    if(inCode) out.push('<pre><code>' + codeBuf.join('\n') + '</code></pre>');
+    return out.join('');
+  }
+
+  async function apiCall(action, payload){
+    const body = Object.assign({ action }, payload || {});
+    const res = await fetch(API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(body)
+    });
+    if(!res.ok) throw new Error('Network error: ' + res.status);
+    const data = await res.json();
+    if(data.error){
+      const err = new Error(data.error);
+      err.code = data.code || '';
+      throw err;
+    }
+    return data;
+  }
+
+  async function corsSimpleUploadCall(payload, onProgress, onRegisterCancel){
+    const controller = new AbortController();
+    if(onRegisterCancel) onRegisterCancel(controller);
+    let pct = 24;
+    if(onProgress) onProgress(pct);
+    const timer = setInterval(() => {
+      pct = Math.min(88, pct + (pct < 60 ? 8 : 3));
+      if(onProgress) onProgress(pct);
+    }, 350);
+    try{
+      const res = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload),
+        signal: controller.signal
+      });
+      if(!res.ok) throw new Error('HTTP ' + res.status);
+      const rawText = await res.text();
+      let data;
+      try{ data = JSON.parse(rawText); }
+      catch(e){
+        if(rawText && rawText.trim().startsWith('<')) throw new Error('Apps Script returned an HTML error page — check Web App deployment.');
+        throw new Error('Invalid server response');
+      }
+      if(data.error){
+        const err = new Error(data.error);
+        err.code = data.code || '';
+        throw err;
+      }
+      if(onProgress) onProgress(100);
+      return data;
+    }catch(err){
+      if(err && err.name === 'AbortError') throw new Error('Cancelled');
+      if(err instanceof TypeError) throw new Error('Upload network error — check internet, file size (<5 MB), or Apps Script deployment.');
+      throw err;
+    }finally{
+      clearInterval(timer);
+    }
+  }
+
+  function iconSvg(cat, col){
+    if(cat === 'Folder') return `<svg width="20" height="20" viewBox="0 0 24 24" fill="${col||'currentColor'}" fill-opacity=".18" stroke="${col||'currentColor'}" stroke-width="1.8"><path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`;
+    if(cat === 'Image') return '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>';
+    if(cat === 'PDF') return '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M9 14h6"/></svg>';
+    if(cat === 'Note') return '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>';
+    if(cat === 'Voice') return '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>';
+    return '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>';
+  }
+
+  function getItemAccessToken(item){
+    if(!item || item.Visibility !== 'private') return '';
+    const id = item.FileID || item.FolderID;
+    if(id && unlockedTokenMap[id]) return unlockedTokenMap[id];
+    if(activeFolderObj && unlockedTokenMap[activeFolderObj.FolderID]) return unlockedTokenMap[activeFolderObj.FolderID];
+    return '';
+  }
+
+  // ============ LOAD DIRECTORY & TOKEN UNLOCK ============
+  async function loadDirectory(folderId){
+    currentFolderId = folderId || 'root';
+    $('loadingState').style.display = 'block';
+    $('fileGrid').style.display = 'none';
+    $('emptyState').style.display = 'none';
+    try{
+      const payload = { parentFolderId: currentFolderId };
+      if(currentFolderId !== 'root'){
+        const tok = unlockedTokenMap[currentFolderId] || '';
+        if(tok) payload.accessToken = tok;
+      }
+      const data = await apiCall('guestList', payload);
+      activeFolderObj = data.folder || null;
+      breadcrumbs = data.breadcrumbs || [];
+      if(activeFolderObj && payload.accessToken){
+        (data.folders || []).forEach(fl => { unlockedTokenMap[fl.FolderID] = payload.accessToken; });
+        (data.files || []).forEach(f => { unlockedTokenMap[f.FileID] = payload.accessToken; });
+      }
+      publicFolders = data.folders || [];
+      publicFiles = data.files || [];
+
+      if(currentFolderId === 'root' && currentUnlockedTokens.length){
+        await refreshUnlockedTokens();
+      }
+      renderContextState();
+      renderBreadcrumbs();
+      renderCounts();
+      renderTagChips();
+      renderAllItems();
+    }catch(err){
+      if(err.code === 'NOT_FOUND' || err.code === 'EXPIRED' || err.code === 'PRIVATE_TOKEN_REQUIRED'){
+        showToast(err.message, true);
+        if(currentFolderId !== 'root') return loadDirectory('root');
+      } else {
+        showToast('Failed to load Guest directory: ' + err.message, true);
+      }
+    }finally{
+      $('loadingState').style.display = 'none';
+    }
+  }
+
+  async function refreshUnlockedTokens(){
+    const nextFolders = [];
+    const nextFiles = [];
+    const aliveTokens = [];
+    const seenIds = new Set();
+    for(const tok of currentUnlockedTokens){
+      try{
+        const res = await apiCall('guestUnlockByToken', { token: tok, clientId });
+        aliveTokens.push(tok);
+        (res.folders || []).forEach(fl => {
+          if(!seenIds.has(fl.FolderID)){ seenIds.add(fl.FolderID); nextFolders.push(fl); }
+          unlockedTokenMap[fl.FolderID] = tok;
+        });
+        (res.files || []).forEach(f => {
+          if(!seenIds.has(f.FileID)){ seenIds.add(f.FileID); nextFiles.push(f); }
+          unlockedTokenMap[f.FileID] = tok;
+        });
+      }catch(e){}
+    }
+    currentUnlockedTokens = aliveTokens;
+    unlockedFolders = nextFolders;
+    unlockedFiles = nextFiles;
+  }
+
+  $('tokenUnlockForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const raw = $('tokenUnlockInput').value.trim();
+    if(!/^\d{4,5}$/.test(raw)){
+      showToast('Enter a valid 4-digit numeric token', true);
+      return;
+    }
+    const btn = $('tokenUnlockBtn');
+    btn.disabled = true;
+    try{
+      const res = await apiCall('guestUnlockByToken', { token: raw, clientId });
+      if(!currentUnlockedTokens.includes(raw)) currentUnlockedTokens.push(raw);
+      (res.folders || []).forEach(fl => { unlockedTokenMap[fl.FolderID] = raw; });
+      (res.files || []).forEach(f => { unlockedTokenMap[f.FileID] = raw; });
+      await refreshUnlockedTokens();
+      $('tokenUnlockInput').value = '';
+      if(currentFolderId !== 'root') await loadDirectory('root');
+      else {
+        renderContextState();
+        renderAllItems();
+      }
+      showToast(`Unlocked ${((res.folders||[]).length + (res.files||[]).length)} private item(s)`);
+    }catch(err){
+      showToast(err.message || 'Invalid or expired token number', true);
+    }finally{
+      btn.disabled = false;
+    }
+  });
+
+  $('clearUnlockedBtn').addEventListener('click', () => {
+    currentUnlockedTokens = [];
+    unlockedFolders = [];
+    unlockedFiles = [];
+    unlockedTokenMap = {};
+    renderContextState();
+    if(currentFolderId !== 'root') loadDirectory('root');
+    else renderAllItems();
+    showToast('Private items hidden');
+  });
+
+  function canCreateInCurrentFolder(){
+    if(currentFolderId === 'root') return true;
+    return Boolean(activeFolderObj && activeFolderObj.CanEdit);
+  }
+
+  function renderContextState(){
+    const banner = $('folderContextBanner');
+    banner.innerHTML = '';
+    if(currentFolderId !== 'root' && activeFolderObj){
+      const isPriv = activeFolderObj.Visibility === 'private';
+      const canEd = activeFolderObj.CanEdit;
+      const d = document.createElement('div');
+      d.className = 'info-banner';
+      d.innerHTML = `<span>${isPriv ? '🔒 Private' : '🌐 Public'} Folder: <strong>${escapeHtml(activeFolderObj.FolderName)}</strong> · ${canEd ? '✏️ Editable (anyone here can add, edit or delete)' : '👁️ View-Only (view & download only)'} · ⏱ ${escapeHtml(formatTimeRemaining(activeFolderObj.ExpiresAt))}</span>`;
+      banner.appendChild(d);
+    }
+
+    const canAdd = canCreateInCurrentFolder();
+    $('newFolderBtn').style.display = canAdd ? 'inline-flex' : 'none';
+    $('noteBtn').style.display = canAdd ? 'inline-flex' : 'none';
+    $('uploadBtn').style.display = canAdd ? 'inline-flex' : 'none';
+
+    const hasUnlocked = (unlockedFolders.length + unlockedFiles.length) > 0;
+    $('unlockedStatusWrap').style.display = hasUnlocked ? 'flex' : 'none';
+    if(hasUnlocked){
+      $('unlockedBadgeText').textContent = `🔓 ${unlockedFolders.length + unlockedFiles.length} private item(s) unlocked`;
+    }
+  }
+
+  function renderBreadcrumbs(){
+    const wrap = $('breadcrumbs');
+    wrap.innerHTML = '';
+    const rootBtn = document.createElement('button');
+    rootBtn.type = 'button';
+    rootBtn.className = 'crumb-btn' + (currentFolderId === 'root' ? ' active' : '');
+    rootBtn.textContent = 'Guest Home';
+    rootBtn.addEventListener('click', () => loadDirectory('root'));
+    wrap.appendChild(rootBtn);
+
+    breadcrumbs.forEach(b => {
+      const sep = document.createElement('span'); sep.textContent = '›'; wrap.appendChild(sep);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'crumb-btn' + (b.FolderID === currentFolderId ? ' active' : '');
+      btn.textContent = b.FolderName;
+      btn.addEventListener('click', () => loadDirectory(b.FolderID));
+      wrap.appendChild(btn);
+    });
+
+    const actBox = $('subbarActions');
+    actBox.innerHTML = '';
+    if(currentFolderId !== 'root' && activeFolderObj){
+      const z = document.createElement('button');
+      z.type = 'button'; z.className = 'btn btn-ghost btn-sm'; z.textContent = '📦 Download Folder ZIP';
+      z.addEventListener('click', () => downloadFolderZip(activeFolderObj));
+      actBox.appendChild(z);
+    }
+  }
+
+  function renderCounts(){
+    const cats = { All: 0, Image: 0, Doc: 0, PDF: 0, Note: 0, Voice: 0, Other: 0 };
+    publicFiles.forEach(f => {
+      cats.All++;
+      if(cats[f.Category] !== undefined) cats[f.Category]++;
+    });
+    Object.keys(cats).forEach(k => { const el = $('cnt-' + k); if(el) el.textContent = cats[k]; });
+  }
+
+  function renderTagChips(){
+    const row = $('tagChips');
+    row.innerHTML = '';
+    const set = new Set();
+    publicFiles.forEach(f => (f.Tags || '').split(',').map(x => x.trim()).filter(Boolean).forEach(t => set.add(t)));
+    Array.from(set).slice(0, 8).forEach(tag => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip' + (activeTag === tag ? ' active' : '');
+      b.textContent = '#' + tag;
+      b.addEventListener('click', () => { activeTag = activeTag === tag ? null : tag; renderTagChips(); renderAllItems(); });
+      row.appendChild(b);
+    });
+  }
+
+  function sortList(arr, isFolder){
+    const s = arr.slice();
+    s.sort((a, b) => {
+      const na = isFolder ? a.FolderName : a.FileName;
+      const nb = isFolder ? b.FolderName : b.FileName;
+      if(sortOrder === 'oldest') return new Date(a.CreatedAt) - new Date(b.CreatedAt);
+      if(sortOrder === 'name_asc') return (na || '').localeCompare(nb || '');
+      if(sortOrder === 'name_desc') return (nb || '').localeCompare(na || '');
+      if(sortOrder === 'size_desc' && !isFolder) return (b.FileSizeBytes || 0) - (a.FileSizeBytes || 0);
+      if(sortOrder === 'expiring') return new Date(a.ExpiresAt || 0) - new Date(b.ExpiresAt || 0);
+      return new Date(b.CreatedAt) - new Date(a.CreatedAt);
+    });
+    return s;
+  }
+
+  function matchesFilter(item, isFolder){
+    const q = searchQuery.trim().toLowerCase();
+    const name = (isFolder ? item.FolderName : item.FileName) || '';
+    const desc = item.Description || '';
+    const tags = item.Tags || '';
+    if(!isFolder){
+      if(activeCategory !== 'All' && item.Category !== activeCategory) return false;
+      if(activeTag && !tags.split(',').map(t => t.trim().toLowerCase()).includes(activeTag.toLowerCase())) return false;
+    } else {
+      if(activeCategory !== 'All' && !q) return false;
+    }
+    if(q){
+      const hay = (name + ' ' + desc + ' ' + tags + ' ' + (item.Category || '')).toLowerCase();
+      if(!hay.includes(q)) return false;
+    }
+    return true;
+  }
+
+  function setViewMode(mode){
+    viewMode = mode === 'list' ? 'list' : 'grid';
+    localStorage.setItem('aksfu_guest_view', viewMode);
+    $('gridViewBtn').classList.toggle('active', viewMode === 'grid');
+    $('listViewBtn').classList.toggle('active', viewMode === 'list');
+    $('fileGrid').className = viewMode === 'list' ? 'file-grid list' : 'file-grid';
+    $('unlockedGrid').className = viewMode === 'list' ? 'file-grid list' : 'file-grid';
+  }
+  setViewMode(viewMode);
+  $('gridViewBtn').addEventListener('click', () => { setViewMode('grid'); });
+  $('listViewBtn').addEventListener('click', () => { setViewMode('list'); });
+
+  function renderAllItems(){
+    // 1. Unlocked private section (at root only)
+    const uSec = $('unlockedSection');
+    const uGrid = $('unlockedGrid');
+    uGrid.innerHTML = '';
+    const showUnlocked = currentFolderId === 'root' && (unlockedFolders.length + unlockedFiles.length) > 0;
+    uSec.style.display = showUnlocked ? 'block' : 'none';
+    if(showUnlocked){
+      sortList(unlockedFolders, true).forEach(fld => uGrid.appendChild(buildFolderCard(fld)));
+      sortList(unlockedFiles, false).forEach(f => uGrid.appendChild(buildFileCard(f)));
+    }
+
+    // 2. Main directory (Public at root, or contents of opened folder)
+    const visFolders = sortList(publicFolders.filter(fl => matchesFilter(fl, true)), true);
+    const visFiles = sortList(publicFiles.filter(f => matchesFilter(f, false)), false);
+
+    const grid = $('fileGrid');
+    grid.innerHTML = '';
+    const pubHeading = $('publicSectionHeading');
+    $('publicHeadingLabel').textContent = currentFolderId === 'root' ? '🌐 Public Guest Directory' : ('📁 ' + (activeFolderObj ? activeFolderObj.FolderName : 'Folder Contents'));
+
+    if(visFolders.length === 0 && visFiles.length === 0){
+      grid.style.display = 'none';
+      pubHeading.style.display = currentFolderId === 'root' && showUnlocked ? 'flex' : 'none';
+      $('emptyState').style.display = showUnlocked && currentFolderId === 'root' ? 'none' : 'block';
+      $('emptyTitle').textContent = searchQuery ? 'No matching items' : (currentFolderId === 'root' ? 'No public guest uploads yet' : 'Empty folder');
+      $('emptySub').textContent = currentFolderId === 'root'
+        ? 'Upload files, folders, or notes as Public for anyone to see, or choose Private to get a 4-digit access token.'
+        : (canCreateInCurrentFolder() ? 'Upload files or create notes inside this editable folder.' : 'This folder has no items yet.');
+      return;
+    }
+
+    $('emptyState').style.display = 'none';
+    pubHeading.style.display = 'flex';
+    grid.style.display = 'grid';
+    visFolders.forEach(fld => grid.appendChild(buildFolderCard(fld)));
+    visFiles.forEach(f => grid.appendChild(buildFileCard(f)));
+  }
+
+  function buildFolderCard(fld){
+    const el = document.createElement('div');
+    const isPriv = fld.Visibility === 'private';
+    el.className = 'folder-card' + (isPriv ? ' private-card' : '');
+    const canEdit = Boolean(fld.CanEdit);
+    const rem = formatTimeRemaining(fld.ExpiresAt);
+    const tags = (fld.Tags || '').split(',').map(x => x.trim()).filter(Boolean);
+    el.innerHTML = `
+      <div class="card-top">
+        <div class="file-icon" style="background:${escapeHtml(fld.Color||'#2F5233')}18; color:${escapeHtml(fld.Color||'#2F5233')};">${iconSvg('Folder', fld.Color||'#2F5233')}</div>
+        <div class="badge-strip">
+          <span class="badge ${isPriv ? 'priv' : 'ok'}">${isPriv ? '🔒 Private' : '🌐 Public'}</span>
+          <span class="badge ${canEdit ? 'edit' : ''}">${canEdit ? '✏️ Edit' : '👁️ View'}</span>
+        </div>
+      </div>
+      <div class="row-main" style="display:flex; flex-direction:column; gap:5px; flex:1; min-width:0;">
+        <div class="file-name">${escapeHtml(fld.FolderName)}</div>
+        <div class="file-desc">${escapeHtml(fld.Description || 'Guest folder')}</div>
+        ${tags.length ? `<div class="tags-row">${tags.map(t => `<span class="tag-pill">#${escapeHtml(t)}</span>`).join('')}</div>` : ''}
+      </div>
+      <div class="file-meta"><span>⏱ ${escapeHtml(rem)}</span><span>Folder</span></div>
+      <div class="card-actions">
+        <button type="button" class="btn btn-primary btn-sm" data-open="1" style="flex:1;">Open</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-zip="1" title="Download Folder ZIP">📦 ZIP</button>
+        ${canEdit ? `<button type="button" class="btn btn-ghost btn-sm" data-edit="1" title="Edit Folder">✏</button>` : ''}
+        ${canEdit ? `<button type="button" class="btn btn-danger btn-sm" data-del="1" title="Delete Folder">🗑</button>` : ''}
+      </div>
+    `;
+    el.addEventListener('dblclick', () => loadDirectory(fld.FolderID));
+    el.querySelector('[data-open]').addEventListener('click', () => loadDirectory(fld.FolderID));
+    el.querySelector('[data-zip]').addEventListener('click', () => downloadFolderZip(fld));
+    if(el.querySelector('[data-edit]')) el.querySelector('[data-edit]').addEventListener('click', () => openFolderModal(fld));
+    if(el.querySelector('[data-del]')) el.querySelector('[data-del]').addEventListener('click', () => confirmDeleteFolder(fld));
+    return el;
+  }
+
+  function buildFileCard(f){
+    const el = document.createElement('div');
+    const isPriv = f.Visibility === 'private';
+    el.className = 'file-card' + (isPriv ? ' private-card' : '');
+    const canEdit = Boolean(f.CanEdit);
+    const rem = formatTimeRemaining(f.ExpiresAt);
+    const tags = (f.Tags || '').split(',').map(x => x.trim()).filter(Boolean);
+    const desc = f.Category === 'Note' ? (f.NoteContent || '').slice(0, 90) : (f.Description || '');
+    el.innerHTML = `
+      <div class="card-top">
+        <div class="file-icon ${escapeHtml(f.Category||'Other')}">${iconSvg(f.Category||'Other')}</div>
+        <div class="badge-strip">
+          <span class="badge ${isPriv ? 'priv' : 'ok'}">${isPriv ? '🔒 Private' : '🌐 Public'}</span>
+          <span class="badge ${canEdit ? 'edit' : ''}">${canEdit ? '✏️ Edit' : '👁️ View'}</span>
+        </div>
+      </div>
+      <div class="row-main" style="display:flex; flex-direction:column; gap:5px; flex:1; min-width:0;">
+        <div class="file-name">${escapeHtml(f.FileName)}</div>
+        <div class="file-desc">${escapeHtml(desc)}</div>
+        ${tags.length ? `<div class="tags-row">${tags.map(t => `<span class="tag-pill">#${escapeHtml(t)}</span>`).join('')}</div>` : ''}
+      </div>
+      <div class="file-meta"><span>⏱ ${escapeHtml(rem)}</span><span>${escapeHtml(f.FileSize || '')}</span></div>
+      <div class="card-actions">
+        <button type="button" class="btn btn-primary btn-sm" data-prev="1" style="flex:1;">View</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-dl="1" title="Download">⬇</button>
+        ${canEdit ? `<button type="button" class="btn btn-ghost btn-sm" data-edit="1" title="Edit">✏</button>` : ''}
+        ${canEdit ? `<button type="button" class="btn btn-danger btn-sm" data-del="1" title="Delete">🗑</button>` : ''}
+      </div>
+    `;
+    el.querySelector('[data-prev]').addEventListener('click', () => openPreviewModal(f));
+    el.querySelector('[data-dl]').addEventListener('click', () => downloadGuestFile(f));
+    if(el.querySelector('[data-edit]')) el.querySelector('[data-edit]').addEventListener('click', () => f.Category === 'Note' ? openNoteModal(f) : openEditFileModal(f));
+    if(el.querySelector('[data-del]')) el.querySelector('[data-del]').addEventListener('click', () => confirmDeleteFile(f));
+    return el;
+  }
+
+  // ============ SEGMENTED TOGGLES & TOKEN RESERVATION ============
+  function setupVisPermGroup(visGroupId, tokenBoxId, tokenDisplayId, copyBtnId, permGroupId){
+    const state = { visibility: 'public', accessMode: 'view', token: '' };
+    const visBtns = document.querySelectorAll(`#${visGroupId} .seg-btn`);
+    const permBtns = document.querySelectorAll(`#${permGroupId} .seg-btn`);
+
+    async function reserveToken(){
+      $(tokenDisplayId).textContent = '...';
+      const fallback = genLocal4DigitFallback();
+      try{
+        const res = await apiCall('guestReserveToken', {});
+        state.token = res.token || fallback;
+      }catch(e){
+        state.token = fallback;
+      }
+      $(tokenDisplayId).textContent = state.token;
+    }
+
+    visBtns.forEach(b => b.addEventListener('click', () => {
+      visBtns.forEach(x => x.classList.remove('active'));
+      b.classList.add('active');
+      state.visibility = b.dataset.vis;
+      if(state.visibility === 'private'){
+        $(tokenBoxId).style.display = 'flex';
+        if(!state.token) reserveToken();
+      } else {
+        $(tokenBoxId).style.display = 'none';
+      }
+    }));
+
+    permBtns.forEach(b => b.addEventListener('click', () => {
+      permBtns.forEach(x => x.classList.remove('active'));
+      b.classList.add('active');
+      state.accessMode = b.dataset.perm;
+    }));
+
+    $(copyBtnId).addEventListener('click', async () => {
+      if(!state.token) return;
+      try{ await navigator.clipboard.writeText(state.token); }catch(e){}
+      showToast('Token number copied: ' + state.token);
+    });
+
+    state.reset = () => {
+      state.visibility = 'public';
+      state.accessMode = 'view';
+      state.token = '';
+      visBtns.forEach(x => x.classList.toggle('active', x.dataset.vis === 'public'));
+      permBtns.forEach(x => x.classList.toggle('active', x.dataset.perm === 'view'));
+      $(tokenBoxId).style.display = 'none';
+      $(tokenDisplayId).textContent = '....';
+    };
+    return state;
+  }
+
+  const upShareState = setupVisPermGroup('upVisGroup', 'upPrivateTokenBox', 'upTokenDisplay', 'upCopyTokenBtn', 'upPermGroup');
+  const fldShareState = setupVisPermGroup('fldVisGroup', 'fldPrivateTokenBox', 'fldTokenDisplay', 'fldCopyTokenBtn', 'fldPermGroup');
+  const noteShareState = setupVisPermGroup('noteVisGroup', 'notePrivateTokenBox', 'noteTokenDisplay', 'noteCopyTokenBtn', 'notePermGroup');
+
+  function showOneTimeTokenPopup(tok){
+    $('oneTimeTokenValue').textContent = tok;
+    $('oneTimeTokenOverlay').style.display = 'flex';
+  }
+  $('oneTimeCopyBtn').addEventListener('click', async () => {
+    const tok = $('oneTimeTokenValue').textContent.trim();
+    if(tok){
+      try{ await navigator.clipboard.writeText(tok); }catch(e){}
+      showToast('Token copied: ' + tok);
+    }
+  });
+  $('oneTimeCloseBtn').addEventListener('click', () => {
+    $('oneTimeTokenValue').textContent = '0000';
+    $('oneTimeTokenOverlay').style.display = 'none';
+  });
+
+  // ============ UPLOAD MANAGER ============
+  function openUploadModal(preFiles){
+    if(!canCreateInCurrentFolder()){
+      showToast('Inside a View-Only folder. Return to Guest Home to upload.', true);
+      return;
+    }
+    pendingRawFiles = preFiles ? Array.from(preFiles) : [];
+    activeUploadFolderMeta = currentFolderId !== 'root' ? activeFolderObj : null;
+    $('upTitleInput').value = '';
+    $('upDescInput').value = '';
+    $('upTagsInput').value = '';
+    $('upTimelineSelect').value = '24h';
+    upShareState.reset();
+    $('chosenFileName').textContent = '';
+
+    if(currentFolderId !== 'root' && activeFolderObj){
+      $('upShareControlsWrap').style.display = 'none';
+      $('uploadFolderInheritBanner').style.display = 'flex';
+      $('uploadFolderInheritBanner').textContent = `Uploading into "${activeFolderObj.FolderName}" (inherits folder timeline, visibility & edit mode).`;
+    } else {
+      $('upShareControlsWrap').style.display = 'block';
+      $('uploadFolderInheritBanner').style.display = 'none';
+    }
+
+    if(pendingRawFiles.length) handleFilesPicked(pendingRawFiles);
+    else $('dropzoneText').textContent = 'Drop files here, or pick files / an entire folder';
+    $('uploadOverlay').style.display = 'flex';
+  }
+
+  $('uploadBtn').addEventListener('click', () => openUploadModal());
+  $('closeUploadBtn').addEventListener('click', () => $('uploadOverlay').style.display = 'none');
+  $('cancelUploadBtn').addEventListener('click', () => $('uploadOverlay').style.display = 'none');
+  $('pickFilesBtn').addEventListener('click', () => { $('fileInput').value = ''; $('fileInput').click(); });
+  $('pickFolderBtn').addEventListener('click', () => { $('folderInput').value = ''; $('folderInput').click(); });
+  $('fileInput').addEventListener('change', (e) => { if(e.target.files.length) handleFilesPicked(Array.from(e.target.files)); });
+  $('folderInput').addEventListener('change', (e) => { if(e.target.files.length) handleFilesPicked(Array.from(e.target.files)); });
+
+  const dropZone = $('dropZone');
+  dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('dragover'); });
+  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+  dropZone.addEventListener('drop', (e) => {
+    e.preventDefault(); dropZone.classList.remove('dragover');
+    if(e.dataTransfer.files.length) handleFilesPicked(Array.from(e.dataTransfer.files));
+  });
+  const mainArea = $('dropMainArea');
+  mainArea.addEventListener('dragover', (e) => { if(canCreateInCurrentFolder()){ e.preventDefault(); mainArea.classList.add('drag-active'); } });
+  mainArea.addEventListener('dragleave', (e) => { if(!mainArea.contains(e.relatedTarget)) mainArea.classList.remove('drag-active'); });
+  mainArea.addEventListener('drop', (e) => {
+    mainArea.classList.remove('drag-active');
+    if(!canCreateInCurrentFolder()) return;
+    if(e.dataTransfer.files && e.dataTransfer.files.length){ e.preventDefault(); openUploadModal(e.dataTransfer.files); }
+  });
+
+  function handleFilesPicked(list){
+    pendingRawFiles = list;
+    const isFolderBatch = list.some(f => f.webkitRelativePath && f.webkitRelativePath.includes('/'));
+    if(isFolderBatch){
+      const topDir = (list[0].webkitRelativePath || '').split('/')[0] || 'Uploaded Folder';
+      const total = list.reduce((s, f) => s + f.size, 0);
+      $('dropzoneText').textContent = `Folder "${topDir}" ready (${list.length} files, ${formatBytes(total)})`;
+      $('chosenFileName').textContent = list.slice(0, 4).map(f => f.webkitRelativePath || f.name).join(', ') + (list.length > 4 ? ` ... +${list.length-4} more` : '');
+      $('upTitleLabel').textContent = 'Folder Name';
+      $('upTitleInput').value = topDir;
+    } else if(list.length === 1){
+      $('dropzoneText').textContent = '1 file selected:';
+      $('chosenFileName').textContent = list[0].name + ' (' + formatBytes(list[0].size) + ')';
+      $('upTitleLabel').textContent = 'File Name';
+      $('upTitleInput').value = list[0].name;
+    } else {
+      const total = list.reduce((s, f) => s + f.size, 0);
+      $('dropzoneText').textContent = `${list.length} files selected (${formatBytes(total)})`;
+      $('chosenFileName').textContent = list.map(f => f.name).slice(0, 4).join(', ');
+      $('upTitleLabel').textContent = 'Batch Label (optional)';
+      $('upTitleInput').value = '';
+    }
+  }
+
+  function renderUploadQueues(){
+    const renderInto = (el) => {
+      el.innerHTML = '';
+      uploadQueue.forEach(item => {
+        const div = document.createElement('div');
+        div.className = 'queue-item';
+        div.innerHTML = `
+          <div class="queue-item-top">
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;font-weight:600;" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</span>
+            <span class="badge ${item.status==='done'?'ok':(item.status==='failed'?'warn':'')}">${escapeHtml(item.status)}</span>
+            ${(item.status==='uploading'||item.status==='queued') ? `<button type="button" class="btn btn-ghost btn-sm" data-qc="${item.id}" style="padding:2px 6px;">✕</button>` : ''}
+            ${(item.status==='failed'||item.status==='cancelled') ? `<button type="button" class="btn btn-ghost btn-sm" data-qr="${item.id}" style="padding:2px 6px;">↻</button>` : ''}
+          </div>
+          <div class="queue-progress ${item.status==='failed'?'err':''}"><i style="width:${item.progress}%"></i></div>
+          ${item.error ? `<div style="color:var(--rust);font-size:11px;">${escapeHtml(item.error)}</div>` : ''}
+        `;
+        if(div.querySelector('[data-qc]')) div.querySelector('[data-qc]').addEventListener('click', () => {
+          if(item.ctrl){ try{ item.ctrl.abort(); }catch(e){} }
+          item.status = 'cancelled'; item.error = 'Cancelled by user'; renderUploadQueues();
+        });
+        if(div.querySelector('[data-qr]')) div.querySelector('[data-qr]').addEventListener('click', () => {
+          item.status = 'queued'; item.progress = 0; item.error = ''; renderUploadQueues(); processUploadQueue();
+        });
+        el.appendChild(div);
+      });
+    };
+    const mql = $('modalQueueList');
+    mql.style.display = uploadQueue.length ? 'flex' : 'none';
+    renderInto(mql);
+    renderInto($('floatingQueueList'));
+    const done = uploadQueue.filter(q => q.status === 'done').length;
+    $('uqSummary').textContent = `Uploads (${done}/${uploadQueue.length})`;
+  }
+  $('uqClearBtn').addEventListener('click', () => {
+    uploadQueue = uploadQueue.filter(q => q.status === 'uploading' || q.status === 'queued');
+    renderUploadQueues();
+    if(!uploadQueue.length) $('uploadQueuePanel').classList.remove('show');
+  });
+  $('uqHideBtn').addEventListener('click', () => $('uploadQueuePanel').classList.remove('show'));
+
+  $('submitUploadBtn').addEventListener('click', () => {
+    if(!pendingRawFiles.length){ showToast('Please choose file(s) or a folder first', true); return; }
+    const destParentId = currentFolderId;
+    const isRoot = destParentId === 'root';
+    const vis = isRoot ? upShareState.visibility : (activeUploadFolderMeta?.Visibility || 'public');
+    const perm = isRoot ? upShareState.accessMode : (activeUploadFolderMeta?.AccessMode || 'view');
+    const timeline = isRoot ? $('upTimelineSelect').value : (activeUploadFolderMeta?.TimelineKey || '24h');
+    const reqToken = isRoot && vis === 'private' ? (upShareState.token || genLocal4DigitFallback()) : '';
+    const inheritedAccessToken = !isRoot && activeUploadFolderMeta ? getItemAccessToken(activeUploadFolderMeta) : '';
+    const desc = $('upDescInput').value.trim();
+    const tags = $('upTagsInput').value.trim();
+    const customTitle = $('upTitleInput').value.trim();
+    const batchId = 'gb_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+    const hasRelFolder = pendingRawFiles.some(f => f.webkitRelativePath && f.webkitRelativePath.includes('/'));
+
+    let rejected = 0;
+    const batchCfg = {
+      batchId,
+      rootParentId: destParentId,
+      isRoot,
+      visibility: vis,
+      accessMode: perm,
+      timeline,
+      requestedToken: reqToken,
+      accessToken: inheritedAccessToken || reqToken,
+      folderCustomName: hasRelFolder ? customTitle : '',
+      folderCache: {},
+      batchAuth: '',
+      finalToken: ''
+    };
+
+    pendingRawFiles.forEach(file => {
+      const ext = (file.name.split('.').pop() || '').toLowerCase();
+      if(file.size > MAX_GUEST_BYTES){
+        uploadQueue.push({
+          id: 'q_' + Math.random().toString(36).slice(2), file,
+          title: (!hasRelFolder && pendingRawFiles.length === 1 && customTitle) ? customTitle : file.name,
+          status: 'failed', progress: 0, error: `Exceeds ${formatBytes(MAX_GUEST_BYTES)} Guest limit`,
+          relPath: file.webkitRelativePath || '', desc, tags, batchCfg
+        });
+        rejected++;
+        return;
+      }
+      if(BLOCKED_GUEST_EXT.has(ext)){
+        uploadQueue.push({
+          id: 'q_' + Math.random().toString(36).slice(2), file, title: file.name,
+          status: 'failed', progress: 0, error: `Executable type .${ext} is blocked`,
+          relPath: file.webkitRelativePath || '', desc, tags, batchCfg
+        });
+        rejected++;
+        return;
+      }
+      uploadQueue.push({
+        id: 'q_' + Math.random().toString(36).slice(2), file,
+        title: (!hasRelFolder && pendingRawFiles.length === 1 && customTitle) ? customTitle : file.name,
+        status: 'queued', progress: 0, error: '',
+        relPath: file.webkitRelativePath || '', desc, tags, batchCfg
+      });
+    });
+
+    renderUploadQueues();
+    $('uploadQueuePanel').classList.add('show');
+    if(rejected) showToast(`${rejected} file(s) blocked by size/type rules`, true);
+    pendingRawFiles = [];
+    $('chosenFileName').textContent = '';
+    $('uploadOverlay').style.display = 'none';
+    processUploadQueue();
+  });
+
+  async function resolveBatchFolder(batchCfg, relPath, desc, tags){
+    if(!relPath || !relPath.includes('/')) return batchCfg.rootParentId;
+    const parts = relPath.split('/').slice(0, -1).filter(Boolean);
+    if(!parts.length) return batchCfg.rootParentId;
+    let curParent = batchCfg.rootParentId;
+    let pathKey = '';
+    for(let i = 0; i < parts.length; i++){
+      const seg = (i === 0 && batchCfg.isRoot && batchCfg.folderCustomName) ? batchCfg.folderCustomName : parts[i];
+      pathKey += '/' + seg;
+      if(batchCfg.folderCache[pathKey]){
+        curParent = batchCfg.folderCache[pathKey];
+        continue;
+      }
+      const isTopCreation = (i === 0 && batchCfg.isRoot && curParent === 'root');
+      const res = await apiCall('guestCreateFolder', {
+        parentFolderId: curParent,
+        folderName: seg,
+        description: isTopCreation ? desc : '',
+        tags: isTopCreation ? tags : '',
+        visibility: batchCfg.visibility,
+        accessMode: batchCfg.accessMode,
+        timeline: batchCfg.timeline,
+        requestedToken: batchCfg.finalToken || batchCfg.requestedToken,
+        accessToken: batchCfg.finalToken || batchCfg.accessToken,
+        batchId: batchCfg.batchId,
+        batchAuth: batchCfg.batchAuth || '',
+        getExisting: !isTopCreation
+      });
+      if(res.batchAuth) batchCfg.batchAuth = res.batchAuth;
+      if(res.tokenNumber) batchCfg.finalToken = res.tokenNumber;
+      curParent = res.folder.FolderID;
+      batchCfg.folderCache[pathKey] = curParent;
+    }
+    return curParent;
+  }
+
+  async function processUploadQueue(){
+    if(uploadProcessing) return;
+    uploadProcessing = true;
+    const tokenPopupsToShow = [];
+    const seenBatchPopup = new Set();
+    let uploadedAny = false;
+
+    while(true){
+      const next = uploadQueue.find(q => q.status === 'queued');
+      if(!next) break;
+      next.status = 'uploading'; next.progress = 5;
+      renderUploadQueues();
+      const cfg = next.batchCfg;
+      try{
+        const targetFolderId = await resolveBatchFolder(cfg, next.relPath, next.desc, next.tags);
+        const b64 = await fileToBase64(next.file);
+        next.progress = 20; renderUploadQueues();
+
+        const payload = {
+          action: 'guestUpload',
+          fileData: b64,
+          mimeType: next.file.type || 'application/octet-stream',
+          originalFileName: next.file.name,
+          fileName: next.title,
+          description: next.desc,
+          tags: next.tags,
+          parentFolderId: targetFolderId,
+          timeline: cfg.timeline,
+          visibility: cfg.visibility,
+          accessMode: cfg.accessMode,
+          requestedToken: cfg.finalToken || cfg.requestedToken,
+          accessToken: cfg.finalToken || cfg.accessToken,
+          batchId: cfg.batchId,
+          batchAuth: cfg.batchAuth || ''
+        };
+
+        const res = await corsSimpleUploadCall(
+          payload,
+          (pct) => { next.progress = Math.max(20, pct); renderUploadQueues(); },
+          (ctrl) => { next.ctrl = ctrl; }
+        );
+        if(res.tokenNumber && !cfg.finalToken) cfg.finalToken = res.tokenNumber;
+        if(cfg.isRoot && cfg.visibility === 'private' && (cfg.finalToken || res.tokenNumber) && !seenBatchPopup.has(cfg.batchId)){
+          seenBatchPopup.add(cfg.batchId);
+          tokenPopupsToShow.push(cfg.finalToken || res.tokenNumber);
+        }
+        next.status = 'done'; next.progress = 100; next.ctrl = null;
+        uploadedAny = true;
+      }catch(err){
+        if(next.status !== 'cancelled'){
+          next.status = 'failed'; next.error = err.message;
+        }
+        next.ctrl = null;
+      }
+      renderUploadQueues();
+    }
+    uploadProcessing = false;
+    if(uploadedAny){
+      showToast('Upload complete');
+      await loadDirectory(currentFolderId);
+      if(tokenPopupsToShow.length){
+        showOneTimeTokenPopup(tokenPopupsToShow[tokenPopupsToShow.length - 1]);
+      }
+    }
+  }
+
+  // ============ FOLDER CREATE / EDIT ============
+  let editingFolder = null;
+  let chosenColor = '#2F5233';
+  document.querySelectorAll('#folderColorDots .color-dot').forEach(dot => {
+    dot.addEventListener('click', () => {
+      document.querySelectorAll('#folderColorDots .color-dot').forEach(x => x.classList.remove('active'));
+      dot.classList.add('active');
+      chosenColor = dot.dataset.col;
+    });
+  });
+
+  function openFolderModal(fld){
+    editingFolder = fld || null;
+    if(!editingFolder && !canCreateInCurrentFolder()){
+      showToast('Cannot create folder inside a View-Only folder.', true);
+      return;
+    }
+    $('folderModalTitle').firstChild.textContent = editingFolder ? 'Edit Guest Folder ' : 'New Guest Folder ';
+    $('folderNameInput').value = editingFolder ? editingFolder.FolderName : '';
+    $('folderDescInput').value = editingFolder ? (editingFolder.Description || '') : '';
+    $('folderTagsInput').value = editingFolder ? (editingFolder.Tags || '') : '';
+    chosenColor = editingFolder ? (editingFolder.Color || '#2F5233') : '#2F5233';
+    document.querySelectorAll('#folderColorDots .color-dot').forEach(x => x.classList.toggle('active', x.dataset.col === chosenColor));
+
+    if(editingFolder){
+      $('fldShareControlsWrap').style.display = 'none';
+      $('folderInheritBanner').style.display = 'none';
+    } else if(currentFolderId !== 'root' && activeFolderObj){
+      $('fldShareControlsWrap').style.display = 'none';
+      $('folderInheritBanner').style.display = 'flex';
+      $('folderInheritBanner').textContent = `Creating subfolder inside "${activeFolderObj.FolderName}" (inherits folder permissions & timeline).`;
+    } else {
+      $('fldShareControlsWrap').style.display = 'block';
+      $('folderInheritBanner').style.display = 'none';
+      $('fldTimelineSelect').value = '24h';
+      fldShareState.reset();
+    }
+    $('folderOverlay').style.display = 'flex';
+  }
+  $('newFolderBtn').addEventListener('click', () => openFolderModal(null));
+  $('closeFolderBtn').addEventListener('click', () => $('folderOverlay').style.display = 'none');
+  $('cancelFolderBtn').addEventListener('click', () => $('folderOverlay').style.display = 'none');
+
+  $('folderForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = $('folderNameInput').value.trim();
+    if(!name) return;
+    const btn = $('saveFolderBtn'); btn.disabled = true;
+    try{
+      if(editingFolder){
+        await apiCall('guestUpdateFolder', {
+          folderId: editingFolder.FolderID,
+          folderName: name,
+          description: $('folderDescInput').value.trim(),
+          tags: $('folderTagsInput').value.trim(),
+          color: chosenColor,
+          accessToken: getItemAccessToken(editingFolder)
+        });
+        $('folderOverlay').style.display = 'none';
+        showToast('Folder updated');
+        await loadDirectory(currentFolderId);
+      } else {
+        const isRoot = currentFolderId === 'root';
+        const vis = isRoot ? fldShareState.visibility : activeFolderObj.Visibility;
+        const perm = isRoot ? fldShareState.accessMode : activeFolderObj.AccessMode;
+        const tl = isRoot ? $('fldTimelineSelect').value : activeFolderObj.TimelineKey;
+        const reqTok = isRoot && vis === 'private' ? fldShareState.token : '';
+        const res = await apiCall('guestCreateFolder', {
+          parentFolderId: currentFolderId,
+          folderName: name,
+          description: $('folderDescInput').value.trim(),
+          tags: $('folderTagsInput').value.trim(),
+          color: chosenColor,
+          timeline: tl,
+          visibility: vis,
+          accessMode: perm,
+          requestedToken: reqTok,
+          accessToken: !isRoot ? getItemAccessToken(activeFolderObj) : ''
+        });
+        $('folderOverlay').style.display = 'none';
+        showToast('Folder created');
+        await loadDirectory(currentFolderId);
+        if(isRoot && vis === 'private' && res.tokenNumber){
+          showOneTimeTokenPopup(res.tokenNumber);
+        }
+      }
+    }catch(err){
+      showToast(err.message, true);
+    }finally{
+      btn.disabled = false;
+    }
+  });
+
+  // ============ NOTE CREATE / EDIT ============
+  let editingNote = null;
+  let notePreviewOpen = false;
+  function openNoteModal(note){
+    editingNote = note || null;
+    if(!editingNote && !canCreateInCurrentFolder()){
+      showToast('Cannot create note inside a View-Only folder.', true);
+      return;
+    }
+    $('noteModalTitle').firstChild.textContent = editingNote ? 'Edit Guest Note ' : 'New Guest Note ';
+    $('noteTitleInput').value = editingNote ? editingNote.FileName : '';
+    $('noteContentInput').value = editingNote ? (editingNote.NoteContent || '') : '';
+    $('noteTagsInput').value = editingNote ? (editingNote.Tags || '') : '';
+    notePreviewOpen = false;
+    $('noteContentInput').style.display = 'block';
+    $('noteSplitPreview').style.display = 'none';
+    $('notePreviewToggleBtn').textContent = 'Preview';
+
+    if(editingNote){
+      $('noteShareControlsWrap').style.display = 'none';
+      $('noteInheritBanner').style.display = 'none';
+    } else if(currentFolderId !== 'root' && activeFolderObj){
+      $('noteShareControlsWrap').style.display = 'none';
+      $('noteInheritBanner').style.display = 'flex';
+      $('noteInheritBanner').textContent = `Creating note inside "${activeFolderObj.FolderName}".`;
+    } else {
+      $('noteShareControlsWrap').style.display = 'block';
+      $('noteInheritBanner').style.display = 'none';
+      $('noteTimelineSelect').value = '24h';
+      noteShareState.reset();
+    }
+    $('noteOverlay').style.display = 'flex';
+  }
+  $('noteBtn').addEventListener('click', () => openNoteModal(null));
+  $('closeNoteBtn').addEventListener('click', () => $('noteOverlay').style.display = 'none');
+  $('cancelNoteBtn').addEventListener('click', () => $('noteOverlay').style.display = 'none');
+
+  $('notePreviewToggleBtn').addEventListener('click', () => {
+    notePreviewOpen = !notePreviewOpen;
+    if(notePreviewOpen){
+      $('noteSplitPreview').innerHTML = mdToHtml($('noteContentInput').value);
+      $('noteSplitPreview').style.display = 'block';
+      $('noteContentInput').style.display = 'none';
+      $('notePreviewToggleBtn').textContent = 'Write';
+    } else {
+      $('noteSplitPreview').style.display = 'none';
+      $('noteContentInput').style.display = 'block';
+      $('notePreviewToggleBtn').textContent = 'Preview';
+    }
+  });
+  document.querySelectorAll('#noteMdToolbar [data-md]').forEach(b => {
+    b.addEventListener('click', () => {
+      const ta = $('noteContentInput');
+      const v = ta.value;
+      const st = ta.selectionStart, en = ta.selectionEnd;
+      const sel = v.slice(st, en) || 'text';
+      const k = b.dataset.md;
+      const map = { bold:`**${sel}**`, italic:`*${sel}*`, h1:`\n# ${sel}`, list:`\n- ${sel}`, check:`\n- [ ] ${sel}`, code:`\n\`\`\`\n${sel}\n\`\`\`\n` };
+      ta.value = v.slice(0, st) + (map[k] || sel) + v.slice(en);
+      ta.focus();
+    });
+  });
+
+  $('noteForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const title = $('noteTitleInput').value.trim();
+    if(!title) return;
+    const btn = $('saveNoteBtn'); btn.disabled = true;
+    try{
+      if(editingNote){
+        await apiCall('guestUpdateNote', {
+          fileId: editingNote.FileID,
+          title,
+          content: $('noteContentInput').value,
+          tags: $('noteTagsInput').value.trim(),
+          accessToken: getItemAccessToken(editingNote)
+        });
+        $('noteOverlay').style.display = 'none';
+        showToast('Note updated');
+        await loadDirectory(currentFolderId);
+      } else {
+        const isRoot = currentFolderId === 'root';
+        const vis = isRoot ? noteShareState.visibility : activeFolderObj.Visibility;
+        const perm = isRoot ? noteShareState.accessMode : activeFolderObj.AccessMode;
+        const tl = isRoot ? $('noteTimelineSelect').value : activeFolderObj.TimelineKey;
+        const reqTok = isRoot && vis === 'private' ? noteShareState.token : '';
+        const res = await apiCall('guestSaveNote', {
+          parentFolderId: currentFolderId,
+          title,
+          content: $('noteContentInput').value,
+          tags: $('noteTagsInput').value.trim(),
+          timeline: tl,
+          visibility: vis,
+          accessMode: perm,
+          requestedToken: reqTok,
+          accessToken: !isRoot ? getItemAccessToken(activeFolderObj) : ''
+        });
+        $('noteOverlay').style.display = 'none';
+        showToast('Note saved');
+        await loadDirectory(currentFolderId);
+        if(isRoot && vis === 'private' && res.tokenNumber){
+          showOneTimeTokenPopup(res.tokenNumber);
+        }
+      }
+    }catch(err){
+      showToast(err.message, true);
+    }finally{
+      btn.disabled = false;
+    }
+  });
+
+  // ============ EDIT FILE METADATA ============
+  let editingFileObj = null;
+  function openEditFileModal(f){
+    editingFileObj = f;
+    $('editFileNameInput').value = f.FileName;
+    $('editFileDescInput').value = f.Description || '';
+    $('editFileTagsInput').value = f.Tags || '';
+    $('editFileOverlay').style.display = 'flex';
+  }
+  $('closeEditFileBtn').addEventListener('click', () => $('editFileOverlay').style.display = 'none');
+  $('cancelEditFileBtn').addEventListener('click', () => $('editFileOverlay').style.display = 'none');
+  $('editFileForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if(!editingFileObj) return;
+    const btn = $('saveEditFileBtn'); btn.disabled = true;
+    try{
+      await apiCall('guestUpdate', {
+        fileId: editingFileObj.FileID,
+        fileName: $('editFileNameInput').value.trim(),
+        description: $('editFileDescInput').value.trim(),
+        tags: $('editFileTagsInput').value.trim(),
+        accessToken: getItemAccessToken(editingFileObj)
+      });
+      $('editFileOverlay').style.display = 'none';
+      showToast('File updated');
+      await loadDirectory(currentFolderId);
+    }catch(err){
+      showToast(err.message, true);
+    }finally{
+      btn.disabled = false;
+    }
+  });
+
+  // ============ PREVIEW, DOWNLOAD & FOLDER ZIP ============
+  let activePreviewBlobUrl = null;
+  function closePreview(){
+    if(activePreviewBlobUrl){ try{ URL.revokeObjectURL(activePreviewBlobUrl); }catch(e){} activePreviewBlobUrl = null; }
+    $('previewOverlay').style.display = 'none';
+    $('previewFrame').innerHTML = '';
+  }
+  $('closePreviewBtn').addEventListener('click', closePreview);
+
+  async function openPreviewModal(f){
+    $('previewTitle').firstChild.textContent = f.FileName + ' ';
+    $('previewMetaStrip').innerHTML = `
+      <span class="badge ${f.Visibility==='private'?'priv':'ok'}">${f.Visibility==='private'?'🔒 Private':'🌐 Public'}</span>
+      <span class="badge ${f.CanEdit?'edit':''}">${f.CanEdit?'✏️ Editable':'👁️ View Only'}</span>
+      <span>⏱ ${escapeHtml(formatTimeRemaining(f.ExpiresAt))}</span>
+      <span>${escapeHtml(f.FileSize || '')}</span>
+    `;
+    $('previewFrame').innerHTML = '<div class="spin dark"></div>';
+    $('previewActions').innerHTML = '';
+    $('previewOverlay').style.display = 'flex';
+
+    try{
+      const tok = getItemAccessToken(f);
+      if(f.Category === 'Note'){
+        const d = await apiCall('guestPreview', { fileId: f.FileID, accessToken: tok });
+        $('previewFrame').innerHTML = `<div class="md-rendered" style="width:100%; border:none;">${mdToHtml(d.noteContent || f.NoteContent || '')}</div>`;
+      } else {
+        const d = await apiCall('guestPreview', { fileId: f.FileID, accessToken: tok });
+        const blob = b64ToBlob(d.fileData, d.mimeType);
+        activePreviewBlobUrl = URL.createObjectURL(blob);
+        const m = (d.mimeType || '').toLowerCase();
+        if(m.startsWith('image/')){
+          $('previewFrame').innerHTML = `<img src="${activePreviewBlobUrl}" alt="${escapeHtml(f.FileName)}">`;
+        } else if(m.includes('pdf')){
+          $('previewFrame').innerHTML = `<iframe src="${activePreviewBlobUrl}" title="PDF preview"></iframe>`;
+        } else if(m.startsWith('audio/')){
+          $('previewFrame').innerHTML = `<audio controls src="${activePreviewBlobUrl}" style="width:100%;"></audio>`;
+        } else if(m.startsWith('video/')){
+          $('previewFrame').innerHTML = `<video controls src="${activePreviewBlobUrl}" style="max-width:100%; max-height:60vh;"></video>`;
+        } else if(m.startsWith('text/') || m.includes('json') || m.includes('csv') || m.includes('xml')){
+          const txt = await blob.text();
+          $('previewFrame').innerHTML = `<pre>${escapeHtml(txt.slice(0, 60000))}</pre>`;
+        } else {
+          $('previewFrame').innerHTML = `<div style="text-align:center;color:var(--muted);">Preview not supported for this binary format. Use Download below.</div>`;
+        }
+      }
+
+      const dlBtn = document.createElement('button');
+      dlBtn.type = 'button'; dlBtn.className = 'btn btn-primary'; dlBtn.textContent = '⬇ Download';
+      dlBtn.addEventListener('click', () => downloadGuestFile(f));
+      $('previewActions').appendChild(dlBtn);
+
+      if(f.Category === 'Note' && window.jspdf){
+        const pdfBtn = document.createElement('button');
+        pdfBtn.type = 'button'; pdfBtn.className = 'btn btn-ghost'; pdfBtn.textContent = 'Export PDF';
+        pdfBtn.addEventListener('click', () => {
+          const { jsPDF } = window.jspdf;
+          const doc = new jsPDF({ unit:'pt', format:'a4' });
+          doc.setFontSize(15); doc.text(f.FileName || 'Note', 40, 48);
+          doc.setFontSize(10.5);
+          const lines = doc.splitTextToSize(f.NoteContent || '', 515);
+          let y = 76;
+          lines.forEach(line => { if(y > 790){ doc.addPage(); y = 44; } doc.text(line, 40, y); y += 14; });
+          doc.save((f.FileName || 'note') + '.pdf');
+        });
+        $('previewActions').appendChild(pdfBtn);
+      }
+
+      if(f.CanEdit){
+        const edBtn = document.createElement('button');
+        edBtn.type = 'button'; edBtn.className = 'btn btn-ghost'; edBtn.textContent = '✏ Edit';
+        edBtn.addEventListener('click', () => { closePreview(); if(f.Category === 'Note') openNoteModal(f); else openEditFileModal(f); });
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button'; delBtn.className = 'btn btn-danger'; delBtn.textContent = '🗑 Delete';
+        delBtn.addEventListener('click', () => { closePreview(); confirmDeleteFile(f); });
+        $('previewActions').appendChild(edBtn);
+        $('previewActions').appendChild(delBtn);
+      }
+    }catch(err){
+      $('previewFrame').innerHTML = `<div style="color:var(--rust);">${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  async function downloadGuestFile(f){
+    try{
+      showToast('Preparing download...');
+      const tok = getItemAccessToken(f);
+      if(f.Category === 'Note'){
+        const d = await apiCall('guestDownload', { fileId: f.FileID, accessToken: tok });
+        triggerDownload(new Blob([d.noteContent || ''], { type:'text/markdown' }), (f.FileName || 'note') + '.md');
+      } else {
+        const d = await apiCall('guestDownload', { fileId: f.FileID, accessToken: tok });
+        triggerDownload(b64ToBlob(d.fileData, d.mimeType), d.fileName || f.FileName);
+      }
+      showToast('Download started');
+    }catch(err){ showToast(err.message, true); }
+  }
+
+  async function downloadFolderZip(fld){
+    if(typeof JSZip === 'undefined'){ showToast('JSZip loading...', true); return; }
+    try{
+      showToast('Preparing ZIP archive...');
+      const tok = getItemAccessToken(fld);
+      const manifest = await apiCall('guestGetFolderArchiveManifest', { folderId: fld.FolderID, accessToken: tok });
+      const zip = new JSZip();
+      (manifest.folders || []).forEach(p => zip.folder(p));
+      for(const item of (manifest.files || [])){
+        if(item.category === 'Note'){
+          zip.file(item.zipPath, item.noteContent || '');
+        } else {
+          const d = await apiCall('guestDownload', { fileId: item.fileId, accessToken: tok });
+          zip.file(item.zipPath, b64ToBlob(d.fileData, d.mimeType));
+        }
+      }
+      const blob = await zip.generateAsync({ type:'blob' });
+      triggerDownload(blob, (manifest.folderName || 'guest_folder') + '.zip');
+      showToast('Folder ZIP ready');
+    }catch(err){ showToast(err.message, true); }
+  }
+
+  // ============ DELETE CONFIRMATION ============
+  let pendingDeleteFn = null;
+  $('confirmCancelBtn').addEventListener('click', () => { pendingDeleteFn = null; $('confirmOverlay').style.display = 'none'; });
+  $('confirmOkBtn').addEventListener('click', async () => {
+    if(!pendingDeleteFn) return;
+    const fn = pendingDeleteFn; pendingDeleteFn = null;
+    $('confirmOverlay').style.display = 'none';
+    await fn();
+  });
+
+  function confirmDeleteFile(f){
+    $('confirmTitle').textContent = 'Delete File Permanently?';
+    $('confirmBody').textContent = `Permanently delete "${f.FileName}" from Google Drive and Guest database? This cannot be undone.`;
+    pendingDeleteFn = async () => {
+      try{
+        await apiCall('guestDeleteFile', { fileId: f.FileID, accessToken: getItemAccessToken(f) });
+        showToast('Deleted permanently');
+        await loadDirectory(currentFolderId);
+      }catch(err){ showToast(err.message, true); }
+    };
+    $('confirmOverlay').style.display = 'flex';
+  }
+
+  async function confirmDeleteFolder(fld){
+    try{
+      const tok = getItemAccessToken(fld);
+      const prev = await apiCall('guestDeleteFolder', { folderId: fld.FolderID, mode: 'preview', accessToken: tok });
+      $('confirmTitle').textContent = 'Delete Folder Permanently?';
+      $('confirmBody').textContent = `Permanently delete folder "${prev.folderName}" along with ${prev.subfolderCount} subfolder(s) and ${prev.fileCount} file(s) from Google Drive and Guest database? This cannot be undone.`;
+      pendingDeleteFn = async () => {
+        try{
+          await apiCall('guestDeleteFolder', { folderId: fld.FolderID, mode: 'confirm', accessToken: tok });
+          showToast('Folder permanently deleted');
+          if(currentFolderId === fld.FolderID) currentFolderId = 'root';
+          await loadDirectory(currentFolderId);
+        }catch(err){ showToast(err.message, true); }
+      };
+      $('confirmOverlay').style.display = 'flex';
+    }catch(err){ showToast(err.message, true); }
+  }
+
+  // ============ SEARCH, FILTERS, REFRESH & EXPIRY WATCHER ============
+  $('logoHomeBtn').addEventListener('click', () => loadDirectory('root'));
+  $('refreshBtn').addEventListener('click', () => loadDirectory(currentFolderId));
+  $('searchInput').addEventListener('input', (e) => { searchQuery = e.target.value; renderAllItems(); });
+  $('sortSelect').addEventListener('change', (e) => { sortOrder = e.target.value; renderAllItems(); });
+  document.querySelectorAll('#filterChips .chip').forEach(c => {
+    c.addEventListener('click', () => {
+      document.querySelectorAll('#filterChips .chip').forEach(x => x.classList.remove('active'));
+      c.classList.add('active');
+      activeCategory = c.dataset.cat;
+      renderAllItems();
+    });
+  });
+
+  // Periodic local countdown & auto-refresh when any displayed item expires
+  setInterval(() => {
+    const nowMs = Date.now();
+    const anyExpired = publicFiles.concat(publicFolders, unlockedFiles, unlockedFolders)
+      .some(x => x.ExpiresAt && new Date(x.ExpiresAt).getTime() <= nowMs);
+    if(anyExpired){
+      loadDirectory(currentFolderId);
+    } else {
+      renderAllItems();
+    }
+  }, 30000);
+
+  // Initial load
+  loadDirectory('root');
+})();
+</script>
+</body>
+</html>
