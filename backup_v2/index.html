@@ -1,0 +1,1749 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AKSFU — Personal Archive</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+<style>
+  :root{
+    --bg: #EDEFE8;
+    --surface: #FFFFFF;
+    --surface-2: #E3E6DC;
+    --ink: #16231C;
+    --ink-soft: #47564C;
+    --muted: #7C8A7E;
+    --line: #D3D8CB;
+    --accent: #2F5233;
+    --accent-hov: #24401F;
+    --accent-soft: #DCE6D5;
+    --rust: #A9502C;
+    --rust-soft: #F3DFD3;
+    --gold: #B5872A;
+    --radius-sm: 6px;
+    --radius-md: 12px;
+    --radius-lg: 18px;
+    --shadow-sm: 0 1px 2px rgba(22,35,28,0.06), 0 1px 1px rgba(22,35,28,0.04);
+    --shadow-md: 0 8px 24px rgba(22,35,28,0.10);
+    --font-display: Georgia, 'Iowan Old Style', 'Palatino Linotype', serif;
+    --font-body: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  html[data-theme="dark"]{
+    --bg:#121814; --surface:#1B241D; --surface-2:#232E24; --ink:#EAF0E6; --ink-soft:#B9C4B4;
+    --muted:#7E8C80; --line:#2E3A2F; --accent:#5FAE68; --accent-hov:#79C482; --accent-soft:#20351F;
+    --rust:#E08F63; --rust-soft:#3A2620; --gold:#D9AE55;
+    --shadow-sm: 0 1px 2px rgba(0,0,0,0.3); --shadow-md: 0 8px 24px rgba(0,0,0,0.45);
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--bg); color:var(--ink); font-family:var(--font-body);
+    min-height:100vh; -webkit-font-smoothing:antialiased; transition:background .2s, color .2s;
+  }
+  #app{min-height:100vh; display:flex; flex-direction:column;}
+  button{font-family:inherit; cursor:pointer;}
+  input, textarea, select{font-family:inherit;}
+  ::selection{background:var(--accent-soft);}
+  .visually-hidden{position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0);}
+  :focus-visible{outline:2px solid var(--gold); outline-offset:2px;}
+
+  /* ---------- Login Screen ---------- */
+  #loginScreen{
+    flex:1; display:flex; align-items:center; justify-content:center; padding:24px;
+    background: radial-gradient(circle at 20% 20%, rgba(47,82,51,0.06), transparent 40%),
+      radial-gradient(circle at 80% 80%, rgba(181,135,42,0.06), transparent 40%), var(--bg);
+  }
+  .login-card{
+    width:100%; max-width:380px; background:var(--surface); border:1px solid var(--line);
+    border-radius:var(--radius-lg); padding:40px 32px 32px; box-shadow:var(--shadow-md);
+    text-align:center; animation:riseIn .5s ease both;
+  }
+  @keyframes riseIn{from{opacity:0; transform:translateY(10px);} to{opacity:1; transform:translateY(0);}}
+  .brand-mark{
+    width:56px; height:56px; margin:0 auto 18px; border-radius:50%; background:var(--accent); color:#fff;
+    display:flex; align-items:center; justify-content:center; font-family:var(--font-display); font-size:22px; font-weight:700; letter-spacing:.5px;
+  }
+  .login-card h1{ font-family:var(--font-display); font-size:28px; margin:0 0 4px; letter-spacing:.5px; }
+  .login-card p.tag{ color:var(--muted); font-size:13px; margin:0 0 28px; letter-spacing:.4px; text-transform:uppercase; }
+  .field{ text-align:left; margin-bottom:16px; }
+  .field label{ display:block; font-size:12px; color:var(--ink-soft); margin-bottom:6px; font-weight:600; letter-spacing:.3px; }
+  .field input, .field textarea{
+    width:100%; padding:11px 14px; border:1px solid var(--line); border-radius:var(--radius-sm);
+    background:var(--bg); color:var(--ink); font-size:14.5px; transition:border-color .15s, box-shadow .15s;
+  }
+  .field input:focus, .field textarea:focus{ border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft); outline:none; }
+  .btn{
+    display:inline-flex; align-items:center; justify-content:center; gap:8px; padding:11px 20px;
+    border-radius:var(--radius-sm); border:1px solid transparent; font-size:14px; font-weight:600;
+    letter-spacing:.2px; transition:transform .08s, background .15s, box-shadow .15s; white-space:nowrap;
+  }
+  .btn:active{transform:scale(0.97);}
+  .btn:disabled{opacity:.6; cursor:default;}
+  .btn-primary{ background:var(--accent); color:#fff; }
+  .btn-primary:hover{ background:var(--accent-hov); }
+  .btn-ghost{ background:transparent; border-color:var(--line); color:var(--ink-soft); }
+  .btn-ghost:hover{ background:var(--surface-2); }
+  .btn-icon{ padding:8px; border-radius:var(--radius-sm); background:transparent; border:1px solid var(--line); color:var(--ink-soft); }
+  .btn-icon:hover{ background:var(--surface-2); color:var(--ink); }
+  .btn-icon.active{ background:var(--accent); color:#fff; border-color:var(--accent); }
+  .btn-danger{ background:transparent; color:var(--rust); border-color:var(--rust-soft); }
+  .btn-danger:hover{ background:var(--rust-soft); }
+  .btn-block{ width:100%; padding:12px; }
+  .error-msg{ color:var(--rust); font-size:13px; margin-top:10px; min-height:18px; }
+
+  /* ---------- Top bar ---------- */
+  header.topbar{
+    position:sticky; top:0; z-index:20; background:color-mix(in srgb, var(--bg) 92%, transparent);
+    backdrop-filter:blur(8px); border-bottom:1px solid var(--line); padding:14px 22px;
+    display:flex; align-items:center; gap:12px; flex-wrap:wrap;
+  }
+  .logo{ display:flex; align-items:center; gap:10px; flex-shrink:0; }
+  .logo .mark{ width:34px; height:34px; border-radius:9px; background:var(--accent); color:#fff; display:flex; align-items:center; justify-content:center; font-family:var(--font-display); font-weight:700; font-size:15px; }
+  .logo .word{ font-family:var(--font-display); font-size:20px; letter-spacing:.5px; }
+  .logo .sub{ display:block; font-size:10px; color:var(--muted); letter-spacing:.6px; text-transform:uppercase; margin-top:-2px;}
+  .search-wrap{ flex:1; min-width:160px; position:relative; }
+  .search-wrap svg{ position:absolute; left:12px; top:50%; transform:translateY(-50%); color:var(--muted); }
+  .search-wrap input{ width:100%; padding:10px 14px 10px 38px; border-radius:999px; border:1px solid var(--line); background:var(--surface); font-size:14px; color:var(--ink); }
+  .search-wrap input:focus{ border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft); outline:none; }
+  .topbar-actions{ display:flex; align-items:center; gap:8px; flex-shrink:0; flex-wrap:wrap; }
+  .storage-badge{
+    display:flex; align-items:center; gap:6px; font-size:11px; color:var(--muted); font-family:var(--font-mono);
+    border:1px solid var(--line); border-radius:999px; padding:6px 10px; background:var(--surface); cursor:pointer;
+  }
+  .storage-badge .bar{ width:44px; height:5px; border-radius:3px; background:var(--surface-2); overflow:hidden; }
+  .storage-badge .bar i{ display:block; height:100%; background:var(--accent); }
+
+  /* ---------- Toolbar ---------- */
+  .toolbar{ display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 22px 4px; flex-wrap:wrap; }
+  .filters{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .chip{ padding:7px 14px; border-radius:999px; border:1px solid var(--line); background:var(--surface); font-size:13px; color:var(--ink-soft); font-weight:600; display:flex; align-items:center; gap:6px; }
+  .chip .count{ font-family:var(--font-mono); font-size:11px; opacity:.7; }
+  .chip.active{ background:var(--accent); color:#fff; border-color:var(--accent); }
+  .tag-chip{ padding:5px 12px; border-radius:999px; border:1px dashed var(--line); background:transparent; font-size:12px; color:var(--ink-soft); }
+  .tag-chip.active{ background:var(--gold); color:#1a1300; border-color:var(--gold); }
+  .toolbar-right{ display:flex; align-items:center; gap:8px; }
+  select.sort-select{ padding:8px 10px; border-radius:var(--radius-sm); border:1px solid var(--line); background:var(--surface); color:var(--ink); font-size:13px; }
+  .view-toggle{ display:flex; gap:4px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-sm); padding:3px; }
+  .view-toggle .btn-icon{ border:none; padding:6px 9px; }
+
+  /* ---------- Main content ---------- */
+  main{ flex:1; padding:18px 22px 90px; }
+  .empty-state{ text-align:center; padding:80px 20px; color:var(--muted); }
+  .empty-state svg{ margin-bottom:14px; opacity:.5; }
+  .empty-state h3{ font-family:var(--font-display); font-size:20px; color:var(--ink); margin:0 0 6px; }
+
+  .file-grid{ display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:16px; }
+  .file-card{
+    background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-md); padding:16px;
+    display:flex; flex-direction:column; gap:10px; box-shadow:var(--shadow-sm); transition:box-shadow .15s, transform .15s;
+    position:relative; animation:cardIn .35s ease both;
+  }
+  @keyframes cardIn{from{opacity:0; transform:translateY(6px);} to{opacity:1; transform:translateY(0);}}
+  .file-card:hover{ box-shadow:var(--shadow-md); transform:translateY(-2px); }
+  .card-top{ display:flex; align-items:flex-start; justify-content:space-between; gap:8px; }
+  .file-icon{ width:42px; height:42px; border-radius:10px; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
+  .file-icon.Image{ background:var(--accent-soft); color:var(--accent); }
+  .file-icon.PDF{ background:var(--rust-soft); color:var(--rust); }
+  .file-icon.Doc{ background:#DCE8EE; color:#2A5C70; }
+  .file-icon.Other{ background:#EDE4D0; color:var(--gold); }
+  .file-icon.Note{ background:#EFE6C8; color:#7A5E10; }
+  .file-icon.Voice{ background:#E3DCF0; color:#5B3E9E; }
+  .cat-tag{ font-size:10px; font-family:var(--font-mono); text-transform:uppercase; letter-spacing:.5px; padding:3px 8px; border-radius:999px; background:var(--surface-2); color:var(--ink-soft); }
+  .top-right-icons{ display:flex; gap:4px; align-items:center; }
+  .fav-star{ background:none; border:none; cursor:pointer; color:var(--line); padding:2px; }
+  .fav-star.active{ color:var(--gold); }
+  .vault-badge{ color:var(--muted); }
+  .select-check{ position:absolute; top:10px; left:10px; width:20px; height:20px; z-index:2; accent-color:var(--accent); display:none; }
+  .file-card.select-mode .select-check, .file-row.select-mode .select-check{ display:block; }
+  .file-card.selected, .file-row.selected{ outline:2px solid var(--accent); }
+  .file-name{ font-size:15px; font-weight:600; color:var(--ink); line-height:1.3; overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  .file-desc{ font-size:12.5px; color:var(--muted); line-height:1.4; overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; min-height:17px; }
+  .file-desc.md-preview{ -webkit-line-clamp:3; }
+  .file-desc.md-preview h1, .file-desc.md-preview h2{ font-size:1em; margin:0; }
+  .tags-row{ display:flex; gap:5px; flex-wrap:wrap; }
+  .tag-pill{ font-size:10px; background:var(--surface-2); color:var(--ink-soft); padding:2px 7px; border-radius:999px; }
+  .file-meta{ display:flex; justify-content:space-between; font-size:11px; color:var(--muted); font-family:var(--font-mono); border-top:1px dashed var(--line); padding-top:8px; }
+  .card-actions{ display:flex; gap:6px; margin-top:2px; flex-wrap:wrap; }
+  .card-actions .btn-icon{ flex:1; }
+
+  .file-list{ display:flex; flex-direction:column; gap:8px; }
+  .file-row{ background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-sm); padding:10px 14px; display:flex; align-items:center; gap:12px; box-shadow:var(--shadow-sm); animation:cardIn .3s ease both; position:relative; }
+  .file-row .file-icon{ width:36px; height:36px; }
+  .file-row .row-main{ flex:1; min-width:0; }
+  .file-row .file-name{ -webkit-line-clamp:1; font-size:14px; }
+  .file-row .file-desc{ -webkit-line-clamp:1; min-height:0; }
+  .file-row .file-meta{ border:none; padding:0; flex-shrink:0; flex-direction:column; align-items:flex-end; gap:2px; }
+  .file-row .card-actions{ margin:0; flex-shrink:0; }
+  .file-row .card-actions .btn-icon{ flex:none; }
+  @media (max-width:640px){ .file-row .file-meta{ display:none; } }
+
+  /* ---------- Modal ---------- */
+  .overlay{ position:fixed; inset:0; background:rgba(10,15,10,0.5); backdrop-filter:blur(2px); display:flex; align-items:center; justify-content:center; padding:20px; z-index:100; animation:fadeIn .15s ease both; }
+  @keyframes fadeIn{from{opacity:0;} to{opacity:1;}}
+  .modal{ background:var(--surface); border-radius:var(--radius-lg); max-width:460px; width:100%; padding:26px; box-shadow:var(--shadow-md); animation:riseIn .25s ease both; max-height:90vh; overflow-y:auto; }
+  .modal.wide{ max-width:640px; }
+  .modal h2{ font-family:var(--font-display); font-size:21px; margin:0 0 18px; }
+  .dropzone{ border:2px dashed var(--line); border-radius:var(--radius-md); padding:26px 16px; text-align:center; color:var(--muted); font-size:13px; cursor:pointer; transition:border-color .15s, background .15s; margin-bottom:16px; }
+  .dropzone:hover, .dropzone.drag{ border-color:var(--accent); background:var(--accent-soft); }
+  .dropzone svg{ margin-bottom:8px; }
+  .dropzone .fname{ color:var(--ink); font-weight:600; margin-top:4px; word-break:break-all; }
+  .modal-actions{ display:flex; gap:10px; margin-top:20px; }
+  .modal-actions .btn{ flex:1; }
+  .tag-input-wrap{ display:flex; flex-wrap:wrap; gap:6px; border:1px solid var(--line); border-radius:var(--radius-sm); padding:8px; background:var(--bg); }
+  .tag-input-wrap .tag-pill{ display:flex; align-items:center; gap:4px; background:var(--accent-soft); color:var(--accent); }
+  .tag-input-wrap .tag-pill button{ background:none; border:none; color:inherit; cursor:pointer; font-size:13px; line-height:1; }
+  .tag-input-wrap input{ border:none; outline:none; flex:1; min-width:80px; background:transparent; color:var(--ink); font-size:13px; }
+
+  /* ---------- Toast ---------- */
+  #toast{ position:fixed; bottom:24px; left:50%; transform:translateX(-50%) translateY(20px); background:var(--ink); color:var(--bg); padding:12px 20px; border-radius:999px; font-size:13.5px; box-shadow:var(--shadow-md); opacity:0; pointer-events:none; transition:opacity .2s, transform .2s; z-index:200; display:flex; align-items:center; gap:8px; max-width:90vw; }
+  #toast.show{ opacity:1; transform:translateX(-50%) translateY(0); }
+
+  /* ---------- Detail screen ---------- */
+  #detailScreen{ flex:1; display:none; flex-direction:column; }
+  .detail-bar{ display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 22px; border-bottom:1px solid var(--line); background:var(--surface); flex-wrap:wrap; }
+  .detail-bar .left{ display:flex; align-items:center; gap:12px; min-width:0; }
+  .detail-bar h2{ font-family:var(--font-display); font-size:17px; margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .detail-bar .right{ display:flex; gap:8px; flex-shrink:0; }
+  .detail-body{ flex:1; padding:22px; display:flex; align-items:center; justify-content:center; }
+  .detail-frame{ width:100%; max-width:900px; height:72vh; border:1px solid var(--line); border-radius:var(--radius-md); background:var(--surface); box-shadow:var(--shadow-sm); overflow:hidden; }
+  .detail-frame iframe{ width:100%; height:100%; border:none; }
+  .detail-fallback{ text-align:center; color:var(--muted); padding:60px 20px; }
+  .detail-fallback svg{ margin-bottom:14px; opacity:.5; }
+  .note-render{ width:100%; max-width:700px; max-height:72vh; overflow-y:auto; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-md); padding:28px; box-shadow:var(--shadow-sm); line-height:1.6; }
+  .note-render h1,.note-render h2,.note-render h3{ font-family:var(--font-display); }
+  .note-render code{ background:var(--surface-2); padding:1px 5px; border-radius:4px; font-family:var(--font-mono); }
+
+  .spin{ width:16px; height:16px; border:2px solid rgba(255,255,255,0.4); border-top-color:#fff; border-radius:50%; animation:spin .7s linear infinite; }
+  .spin.dark{ border:2px solid var(--line); border-top-color:var(--accent); }
+  @keyframes spin{ to{ transform:rotate(360deg); } }
+
+  /* ---------- Bulk action bar ---------- */
+  #bulkBar{ position:fixed; bottom:24px; left:50%; transform:translateX(-50%) translateY(120%); background:var(--ink); color:var(--bg); border-radius:999px; padding:10px 12px 10px 20px; display:flex; align-items:center; gap:12px; box-shadow:var(--shadow-md); z-index:150; transition:transform .2s; }
+  #bulkBar.show{ transform:translateX(-50%) translateY(0); }
+  #bulkBar span{ font-size:13px; font-weight:600; }
+  #bulkBar .btn{ padding:8px 14px; font-size:13px; }
+
+  /* ---------- Settings screen ---------- */
+  #settingsScreen{ flex:1; display:none; flex-direction:column; }
+  .settings-body{ flex:1; overflow-y:auto; padding:20px 22px 60px; max-width:640px; margin:0 auto; width:100%; }
+  .settings-group{ margin-bottom:22px; }
+  .settings-group h4{ font-size:12px; text-transform:uppercase; letter-spacing:.6px; color:var(--muted); margin:0 0 8px 4px; }
+  .settings-list{ background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-md); overflow:hidden; }
+  .settings-row{ display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 16px; border-bottom:1px solid var(--line); }
+  .settings-row:last-child{ border-bottom:none; }
+  .settings-row .label{ font-size:14px; font-weight:500; }
+  .settings-row .sub{ font-size:12px; color:var(--muted); margin-top:2px; }
+  .switch{ position:relative; width:44px; height:26px; flex-shrink:0; }
+  .switch input{ opacity:0; width:0; height:0; }
+  .switch .slider{ position:absolute; inset:0; background:var(--surface-2); border-radius:999px; transition:.2s; border:1px solid var(--line); }
+  .switch .slider:before{ content:""; position:absolute; width:18px; height:18px; left:3px; top:3px; background:#fff; border-radius:50%; transition:.2s; box-shadow:0 1px 2px rgba(0,0,0,.3); }
+  .switch input:checked + .slider{ background:var(--accent); }
+  .switch input:checked + .slider:before{ transform:translateX(18px); }
+  .storage-chart-wrap{ padding:18px; display:flex; flex-direction:column; align-items:center; gap:12px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-md); }
+  .storage-legend{ display:flex; flex-wrap:wrap; gap:10px; justify-content:center; font-size:12px; color:var(--ink-soft); }
+  .storage-legend span{ display:flex; align-items:center; gap:5px; }
+  .storage-legend i{ width:9px; height:9px; border-radius:2px; display:inline-block; }
+
+  /* ---------- Vault PIN ---------- */
+  .pin-boxes{ display:flex; gap:10px; justify-content:center; margin:20px 0; }
+  .pin-boxes input{ width:46px; height:54px; text-align:center; font-size:22px; border:1px solid var(--line); border-radius:var(--radius-sm); background:var(--bg); color:var(--ink); }
+
+  /* ---------- Camera / Scanner ---------- */
+  #cameraOverlay video, #cameraOverlay canvas{ width:100%; border-radius:var(--radius-md); background:#000; }
+  .camera-modes{ display:flex; gap:8px; margin:14px 0; }
+  .camera-modes button{ flex:1; }
+  .scanner-stage{ position:relative; display:inline-block; max-width:100%; }
+  .scanner-stage img, .scanner-stage canvas{ max-width:100%; display:block; border-radius:var(--radius-sm); }
+  .corner-dot{ position:absolute; width:20px; height:20px; margin:-10px; border-radius:50%; background:var(--gold); border:2px solid #fff; box-shadow:0 0 0 2px var(--ink); cursor:grab; touch-action:none; }
+  .scan-filter-row{ display:flex; gap:8px; margin:14px 0; }
+  .scan-filter-row button{ flex:1; }
+
+  /* ---------- PDF maker ---------- */
+  .pdf-page-list{ display:flex; flex-direction:column; gap:8px; max-height:300px; overflow-y:auto; margin-bottom:14px; }
+  .pdf-page-item{ display:flex; align-items:center; gap:10px; background:var(--bg); border:1px solid var(--line); border-radius:var(--radius-sm); padding:8px; }
+  .pdf-page-item img{ width:44px; height:56px; object-fit:cover; border-radius:4px; }
+  .pdf-page-item .pname{ flex:1; font-size:13px; }
+  .pdf-add-row{ display:flex; gap:8px; margin-bottom:14px; }
+  .pdf-add-row .btn{ flex:1; }
+
+  @media (max-width:560px){
+    header.topbar{ padding:12px 14px; }
+    .toolbar{ padding:12px 14px 0; }
+    main{ padding:14px 14px 90px; }
+    .logo .word{ font-size:17px; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- LOGIN SCREEN -->
+  <div id="loginScreen">
+    <div class="login-card">
+      <div class="brand-mark">A</div>
+      <h1>AKSFU</h1>
+      <p class="tag">Your Personal Archive</p>
+      <form id="loginForm">
+        <div class="field">
+          <label for="pwInput">Password</label>
+          <input type="password" id="pwInput" placeholder="Enter password" autocomplete="off" required>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block" id="loginBtn">
+          <span id="loginBtnLabel">Unlock</span>
+        </button>
+        <div class="error-msg" id="loginError"></div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MAIN APP -->
+  <div id="mainScreen" style="display:none; flex-direction:column; flex:1;">
+    <header class="topbar">
+      <div class="logo">
+        <div class="mark">A</div>
+        <div><span class="word">AKSFU</span><span class="sub">Personal Archive</span></div>
+      </div>
+      <div class="search-wrap">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+        <input type="text" id="searchInput" placeholder="Search your files...">
+      </div>
+      <div class="topbar-actions">
+        <div class="storage-badge" id="storageBadge" title="Storage used">
+          <span id="storageBadgeText">0 KB used</span>
+          <span class="bar"><i id="storageBadgeBar" style="width:0%"></i></span>
+        </div>
+        <button class="btn-icon" id="selectModeBtn" aria-label="Select">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 11 3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+        </button>
+        <button class="btn-icon" id="vaultBtn" aria-label="Vault">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        </button>
+        <button class="btn-icon" id="cameraBtn" aria-label="Camera">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2Z"/><circle cx="12" cy="13" r="4"/></svg>
+        </button>
+        <button class="btn btn-ghost" id="noteBtn">+ Note</button>
+        <button class="btn btn-primary" id="uploadBtn">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12"/><path d="m7 8 5-5 5 5"/><path d="M5 21h14"/></svg>
+          Upload
+        </button>
+        <button class="btn-icon" id="settingsBtn" aria-label="Settings">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="toolbar">
+      <div class="filters" id="filterChips">
+        <button class="chip active" data-cat="All">All <span class="count" id="cnt-All">0</span></button>
+        <button class="chip" data-cat="Image">Images <span class="count" id="cnt-Image">0</span></button>
+        <button class="chip" data-cat="Doc">Docs <span class="count" id="cnt-Doc">0</span></button>
+        <button class="chip" data-cat="PDF">PDF <span class="count" id="cnt-PDF">0</span></button>
+        <button class="chip" data-cat="Note">Notes <span class="count" id="cnt-Note">0</span></button>
+        <button class="chip" data-cat="Voice">Voice <span class="count" id="cnt-Voice">0</span></button>
+        <button class="chip" data-cat="Other">Other <span class="count" id="cnt-Other">0</span></button>
+        <button class="chip" data-cat="Favorites">⭐ Favorites <span class="count" id="cnt-Favorites">0</span></button>
+        <button class="chip" data-cat="Trash">🗑 Trash <span class="count" id="cnt-Trash">0</span></button>
+      </div>
+      <div class="toolbar-right">
+        <div class="filters" id="tagChips"></div>
+        <select class="sort-select" id="sortSelect">
+          <option value="newest">Newest first</option>
+          <option value="oldest">Oldest first</option>
+        </select>
+        <div class="view-toggle">
+          <button class="btn-icon active" id="gridViewBtn" aria-label="Grid view"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg></button>
+          <button class="btn-icon" id="listViewBtn" aria-label="List view"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M3 12h18"/><path d="M3 18h18"/></svg></button>
+        </div>
+      </div>
+    </div>
+
+    <main>
+      <div id="loadingState" style="text-align:center; padding:60px;"><div class="spin dark" style="margin:0 auto;"></div></div>
+      <div id="emptyState" class="empty-state" style="display:none;">
+        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+        <h3 id="emptyTitle">No files yet</h3>
+        <p>Tap Upload to add your first file.</p>
+      </div>
+      <div id="fileGrid" class="file-grid"></div>
+    </main>
+  </div>
+
+  <!-- DETAIL SCREEN -->
+  <div id="detailScreen">
+    <div class="detail-bar">
+      <div class="left">
+        <button class="btn-icon" id="backBtn" aria-label="Back"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg></button>
+        <h2 id="detailTitle">File</h2>
+      </div>
+      <div class="right">
+        <button class="btn btn-ghost" id="detailDownloadBtn"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg> Download</button>
+        <button class="btn btn-primary" id="detailShareBtn"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5 15.4 17"/><path d="M15.4 7 8.6 10.5"/></svg> Share</button>
+      </div>
+    </div>
+    <div class="detail-body"><div class="detail-frame" id="detailFrame"></div></div>
+  </div>
+
+  <!-- SETTINGS SCREEN -->
+  <div id="settingsScreen">
+    <div class="detail-bar">
+      <div class="left">
+        <button class="btn-icon" id="settingsBackBtn" aria-label="Back"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg></button>
+        <h2>Settings</h2>
+      </div>
+    </div>
+    <div class="settings-body">
+
+      <div class="settings-group">
+        <h4>Appearance</h4>
+        <div class="settings-list">
+          <div class="settings-row">
+            <div><div class="label">Dark Mode</div><div class="sub">Switch between light and dark theme</div></div>
+            <label class="switch"><input type="checkbox" id="darkModeToggle"><span class="slider"></span></label>
+          </div>
+          <div class="settings-row">
+            <div><div class="label">Default view</div></div>
+            <select class="sort-select" id="defaultViewSelect"><option value="grid">Grid</option><option value="list">List</option></select>
+          </div>
+          <div class="settings-row">
+            <div><div class="label">Default sort</div></div>
+            <select class="sort-select" id="defaultSortSelect"><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select>
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-group">
+        <h4>Security</h4>
+        <div class="settings-list">
+          <div class="settings-row" style="cursor:pointer;" id="changeLoginPwRow">
+            <div><div class="label">Change Login Password</div><div class="sub">Used to unlock the app</div></div>
+            <span>›</span>
+          </div>
+          <div class="settings-row" style="cursor:pointer;" id="changeVaultPinRow">
+            <div><div class="label">Change Vault PIN</div><div class="sub">4-digit PIN for the Secure Vault</div></div>
+            <span>›</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-group">
+        <h4>Storage</h4>
+        <div class="storage-chart-wrap">
+          <canvas id="storagePieChart" width="220" height="220" style="max-width:220px;"></canvas>
+          <div id="storageTotalText" style="font-weight:600;">0 KB used</div>
+          <div class="storage-legend" id="storageLegend"></div>
+        </div>
+      </div>
+
+      <div class="settings-group">
+        <h4>Data &amp; Backup</h4>
+        <div class="settings-list">
+          <div class="settings-row" style="cursor:pointer;" id="exportZipRow">
+            <div><div class="label">Export All (Backup .zip)</div><div class="sub">Download all files &amp; notes as one zip</div></div>
+            <span id="exportZipStatus">›</span>
+          </div>
+          <div class="settings-row" style="cursor:pointer;" id="emptyTrashRow">
+            <div><div class="label">Empty Trash Now</div><div class="sub">Permanently delete everything in Trash</div></div>
+            <span>›</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-group">
+        <h4>About</h4>
+        <div class="settings-list">
+          <div class="settings-row"><div class="label">AKSFU Pro</div><div class="sub">Personal Archive · v2.0</div></div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+</div>
+
+<!-- UPLOAD MODAL -->
+<div class="overlay" id="uploadOverlay" style="display:none;">
+  <div class="modal">
+    <h2>Upload New File</h2>
+    <input type="file" id="fileInput" class="visually-hidden">
+    <div class="dropzone" id="dropzone">
+      <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 3v12"/><path d="m7 8 5-5 5 5"/><path d="M5 21h14"/></svg>
+      <div id="dropzoneText">Click karo ya file yaha drag karo</div>
+      <div class="fname" id="chosenFileName"></div>
+    </div>
+    <div class="field"><label for="titleInput">Title</label><input type="text" id="titleInput" placeholder="File select karne par auto-fill ho jayega"></div>
+    <div class="field"><label for="descInput">Description <span style="font-weight:400; color:var(--muted);">(optional)</span></label><textarea id="descInput" rows="2" placeholder="Add a note if you'd like..."></textarea></div>
+    <div class="field"><label>Tags</label><div class="tag-input-wrap" id="uploadTagWrap"><input type="text" id="uploadTagInput" placeholder="Type a tag, press Enter"></div></div>
+    <div class="settings-row" style="padding:8px 0;">
+      <div class="label" style="font-size:13px;">Save to Vault</div>
+      <label class="switch"><input type="checkbox" id="uploadVaultToggle"><span class="slider"></span></label>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="cancelUploadBtn">Cancel</button>
+      <button class="btn btn-primary" id="submitUploadBtn"><span id="uploadBtnLabel">Save</span></button>
+    </div>
+  </div>
+</div>
+
+<!-- NOTE MODAL -->
+<div class="overlay" id="noteOverlay" style="display:none;">
+  <div class="modal wide">
+    <h2 id="noteModalTitle">New Note</h2>
+    <div class="field"><label for="noteTitleInput">Title</label><input type="text" id="noteTitleInput" placeholder="Note title"></div>
+    <div class="field">
+      <label for="noteContentInput">Description <span style="font-weight:400; color:var(--muted);">(Markdown supported: **bold**, # Heading, - list)</span></label>
+      <textarea id="noteContentInput" rows="7" placeholder="Write your note..."></textarea>
+    </div>
+    <div class="field"><label>Tags</label><div class="tag-input-wrap" id="noteTagWrap"><input type="text" id="noteTagInput" placeholder="Type a tag, press Enter"></div></div>
+    <div style="display:flex; align-items:center; gap:10px; margin-bottom:6px;">
+      <button class="btn btn-ghost" id="noteRecordBtn" type="button">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>
+        <span id="noteRecordLabel">Attach Voice Note</span>
+      </button>
+      <span id="noteRecordStatus" style="font-size:12px; color:var(--muted);"></span>
+    </div>
+    <div class="settings-row" style="padding:8px 0;">
+      <div class="label" style="font-size:13px;">Save to Vault</div>
+      <label class="switch"><input type="checkbox" id="noteVaultToggle"><span class="slider"></span></label>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="cancelNoteBtn">Cancel</button>
+      <button class="btn btn-primary" id="saveNoteBtn"><span id="noteBtnLabel">Save Note</span></button>
+    </div>
+  </div>
+</div>
+
+<!-- EDIT MODAL -->
+<div class="overlay" id="editOverlay" style="display:none;">
+  <div class="modal">
+    <h2>Edit Details</h2>
+    <div class="field"><label for="editTitleInput">Title</label><input type="text" id="editTitleInput"></div>
+    <div class="field"><label for="editDescInput">Description</label><textarea id="editDescInput" rows="2"></textarea></div>
+    <div class="field"><label>Tags</label><div class="tag-input-wrap" id="editTagWrap"><input type="text" id="editTagInput" placeholder="Type a tag, press Enter"></div></div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="cancelEditBtn">Cancel</button>
+      <button class="btn btn-primary" id="saveEditBtn"><span id="editBtnLabel">Save Changes</span></button>
+    </div>
+  </div>
+</div>
+
+<!-- DELETE (MOVE TO TRASH) CONFIRM -->
+<div class="overlay" id="deleteOverlay" style="display:none;">
+  <div class="modal" style="max-width:360px; text-align:center;">
+    <h2 style="margin-bottom:8px;" id="deleteModalTitle">Move to Trash?</h2>
+    <p style="color:var(--muted); font-size:14px; margin-bottom:20px;" id="deleteFileName"></p>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="cancelDeleteBtn">Cancel</button>
+      <button class="btn btn-danger" id="confirmDeleteBtn" style="flex:1; border:1px solid var(--rust);"><span id="deleteBtnLabel">Move to Trash</span></button>
+    </div>
+  </div>
+</div>
+
+<!-- VAULT PIN OVERLAY -->
+<div class="overlay" id="vaultPinOverlay" style="display:none;">
+  <div class="modal" style="max-width:340px; text-align:center;">
+    <h2>Enter Vault PIN</h2>
+    <div class="pin-boxes">
+      <input type="password" maxlength="1" inputmode="numeric" class="vault-pin-box">
+      <input type="password" maxlength="1" inputmode="numeric" class="vault-pin-box">
+      <input type="password" maxlength="1" inputmode="numeric" class="vault-pin-box">
+      <input type="password" maxlength="1" inputmode="numeric" class="vault-pin-box">
+    </div>
+    <div class="error-msg" id="vaultPinError"></div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="cancelVaultPinBtn">Cancel</button>
+      <button class="btn btn-primary" id="submitVaultPinBtn">Unlock</button>
+    </div>
+  </div>
+</div>
+
+<!-- CHANGE LOGIN PASSWORD -->
+<div class="overlay" id="changeLoginPwOverlay" style="display:none;">
+  <div class="modal">
+    <h2>Change Login Password</h2>
+    <div class="field"><label>New Password</label><input type="password" id="newLoginPwInput"></div>
+    <div class="field"><label>Recovery Question Answer <span style="font-weight:400; color:var(--muted);">(optional, for reset)</span></label><input type="text" id="newLoginAnswerInput" placeholder="e.g. your favourite movie"></div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="cancelChangeLoginPw">Cancel</button>
+      <button class="btn btn-primary" id="saveChangeLoginPw">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- CHANGE VAULT PIN -->
+<div class="overlay" id="changeVaultPinOverlay" style="display:none;">
+  <div class="modal">
+    <h2>Change Vault PIN</h2>
+    <div class="field"><label>New 4-digit PIN</label><input type="password" id="newVaultPinInput" maxlength="4" inputmode="numeric"></div>
+    <div class="field"><label>Recovery Question Answer <span style="font-weight:400; color:var(--muted);">(optional)</span></label><input type="text" id="newVaultAnswerInput"></div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="cancelChangeVaultPin">Cancel</button>
+      <button class="btn btn-primary" id="saveChangeVaultPin">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- CAMERA OVERLAY -->
+<div class="overlay" id="cameraOverlay" style="display:none;">
+  <div class="modal wide" style="text-align:center;">
+    <h2>Camera</h2>
+    <video id="cameraVideo" autoplay playsinline></video>
+    <canvas id="cameraCanvas" style="display:none;"></canvas>
+    <div class="camera-modes">
+      <button class="btn btn-ghost active" id="modeNormalBtn">📷 Normal Photo</button>
+      <button class="btn btn-ghost" id="modeScannerBtn">📄 Scanner</button>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="cancelCameraBtn">Cancel</button>
+      <button class="btn btn-primary" id="captureBtn">Capture</button>
+    </div>
+  </div>
+</div>
+
+<!-- SCANNER REVIEW OVERLAY -->
+<div class="overlay" id="scannerOverlay" style="display:none;">
+  <div class="modal wide" style="text-align:center;">
+    <h2>Adjust corners</h2>
+    <p style="font-size:12px; color:var(--muted); margin-top:-10px;">Corners auto-detected — drag the dots to fine-tune, then apply.</p>
+    <div class="scanner-stage" id="scannerStage"></div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="cancelScanBtn">Cancel</button>
+      <button class="btn btn-primary" id="applyScanBtn">Apply Perspective</button>
+    </div>
+  </div>
+</div>
+
+<!-- SCAN RESULT OVERLAY -->
+<div class="overlay" id="scanResultOverlay" style="display:none;">
+  <div class="modal wide" style="text-align:center;">
+    <h2>Scanned Result</h2>
+    <div class="scanner-stage" id="scanResultStage"></div>
+    <div class="scan-filter-row">
+      <button class="btn btn-ghost active" id="filterColorBtn">Original</button>
+      <button class="btn btn-ghost" id="filterBwBtn">B&amp;W</button>
+      <button class="btn btn-ghost" id="filterEnhanceBtn">Enhanced</button>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="rescanBtn">Retry</button>
+      <button class="btn btn-ghost" id="addToPdfBtn">Add to PDF Maker</button>
+      <button class="btn btn-primary" id="saveScanBtn">Save as Image</button>
+    </div>
+  </div>
+</div>
+
+<!-- PDF MAKER OVERLAY -->
+<div class="overlay" id="pdfMakerOverlay" style="display:none;">
+  <div class="modal wide">
+    <h2>PDF Maker</h2>
+    <div class="pdf-page-list" id="pdfPageList"></div>
+    <div class="pdf-add-row">
+      <button class="btn btn-ghost" id="pdfAddCameraBtn">+ From Camera</button>
+      <button class="btn btn-ghost" id="pdfAddFileBtn">+ From Files</button>
+    </div>
+    <input type="file" id="pdfFileInput" accept="image/*" multiple class="visually-hidden">
+    <div class="field"><label>PDF Name</label><input type="text" id="pdfNameInput" placeholder="scanned-document"></div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="cancelPdfBtn">Close</button>
+      <button class="btn btn-primary" id="createPdfBtn"><span id="createPdfLabel">Create &amp; Save PDF</span></button>
+    </div>
+  </div>
+</div>
+
+<!-- BULK ACTION BAR -->
+<div id="bulkBar">
+  <span id="bulkCountText">0 selected</span>
+  <button class="btn btn-ghost" id="bulkDownloadBtn">Download All</button>
+  <button class="btn btn-danger" id="bulkDeleteBtn">Delete All</button>
+  <button class="btn btn-ghost" id="bulkCancelBtn">Cancel</button>
+</div>
+
+<div id="toast"></div>
+
+<script>
+(function(){
+  'use strict';
+
+  // ============ CONFIG ============
+  const API_URL = 'https://script.google.com/macros/s/AKfycbx_P8Mte5wurNEKXQ9vrNxdq95UXvQFb0upDxAE2fVMZRdReZp1hWB7ME94jQc17cYI/exec';
+
+  // ============ STATE ============
+  let files = [];
+  let activeCategory = 'All';
+  let activeTag = null;
+  let searchQuery = '';
+  let viewMode = 'grid';
+  let sortOrder = 'newest';
+  let currentDetailFile = null;
+  let selectedFileObj = null;
+  let uploadTags = [];
+  let noteTags = [];
+  let editTags = [];
+  let vaultUnlocked = false;
+  let selectMode = false;
+  let selectedIds = new Set();
+  let editingFile = null, deletingFile = null, editingNote = null;
+  let noteRecordedBlob = null, mediaRecorder = null, recordedChunks = [];
+  let pdfPages = []; // {name, dataUrl, blob}
+  let cameraStream = null, cameraMode = 'normal';
+  let scanSrcImage = null, scanCorners = [], scanResultCanvas = null, scanResultFilter = 'color';
+
+  // ============ DOM refs ============
+  const $ = (id) => document.getElementById(id);
+  const loginScreen = $('loginScreen');
+  const mainScreen = $('mainScreen');
+  const detailScreen = $('detailScreen');
+  const settingsScreen = $('settingsScreen');
+  const toast = $('toast');
+
+  // ============ Helpers ============
+  function showToast(msg, isError){
+    toast.textContent = msg;
+    toast.style.background = isError ? 'var(--rust)' : 'var(--ink)';
+    toast.style.color = isError ? '#fff' : 'var(--bg)';
+    toast.classList.add('show');
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(()=> toast.classList.remove('show'), 3200);
+  }
+
+  async function apiCall(action, payload){
+    payload = payload || {};
+    const res = await fetch(API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(Object.assign({ action: action }, payload))
+    });
+    if(!res.ok) throw new Error('Network error: ' + res.status);
+    const data = await res.json();
+    if(data.error) throw new Error(data.error);
+    return data;
+  }
+
+  function fileToBase64(file){
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result.split(',')[1]);
+      reader.onerror = () => reject(new Error('File read failed'));
+      reader.readAsDataURL(file);
+    });
+  }
+  function blobToBase64(blob){ return fileToBase64(blob); }
+
+  function formatDate(iso){
+    try{ const d = new Date(iso); return d.toLocaleDateString('en-IN', { day:'2-digit', month:'short', year:'numeric' }); }
+    catch(e){ return ''; }
+  }
+
+  function escapeHtml(s){
+    return (s||'').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+  }
+
+  function iconSvg(cat){
+    const icons = {
+      Image: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/></svg>',
+      PDF: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>',
+      Doc: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M9 13h6"/><path d="M9 17h6"/></svg>',
+      Note: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+      Voice: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>',
+      Other: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>'
+    };
+    return icons[cat] || icons.Other;
+  }
+  function eyeSvg(){ return '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>'; }
+  function downloadSvg(){ return '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>'; }
+  function shareSvg(){ return '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5 15.4 17"/><path d="M15.4 7 8.6 10.5"/></svg>'; }
+  function editSvg(){ return '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>'; }
+  function trashSvg(){ return '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/></svg>'; }
+  function restoreSvg(){ return '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>'; }
+
+  // Very small markdown renderer: # heading, **bold**, *italic*, - list, line breaks
+  function mdToHtml(md){
+    let html = escapeHtml(md || '');
+    html = html.replace(/^### (.*)$/gm, '<h3>$1</h3>')
+               .replace(/^## (.*)$/gm, '<h2>$1</h2>')
+               .replace(/^# (.*)$/gm, '<h1>$1</h1>')
+               .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+               .replace(/\*(.+?)\*/g, '<em>$1</em>')
+               .replace(/`(.+?)`/g, '<code>$1</code>')
+               .replace(/^- (.*)$/gm, '<li>$1</li>');
+    html = html.replace(/(<li>.*<\/li>)/gs, '<ul>$1</ul>');
+    html = html.split(/\n{2,}/).map(p => /^<h\d|^<ul/.test(p.trim()) ? p : '<p>'+p.replace(/\n/g,'<br>')+'</p>').join('');
+    return html;
+  }
+  function mdToPlainPreview(md){ return (md||'').replace(/[#*`-]/g,'').slice(0,140); }
+
+  // ============ THEME ============
+  function applyTheme(dark){
+    document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    $('darkModeToggle').checked = dark;
+  }
+
+  // ============ LOGIN ============
+  $('loginForm').addEventListener('submit', async function(e){
+    e.preventDefault();
+    const pw = $('pwInput').value;
+    const btn = $('loginBtn'); const label = $('loginBtnLabel');
+    $('loginError').textContent = '';
+    label.innerHTML = '<span class="spin"></span>';
+    btn.disabled = true;
+    try{
+      const data = await apiCall('login', { password: pw });
+      if(data.success){
+        loginScreen.style.display = 'none';
+        mainScreen.style.display = 'flex';
+        await loadSettings();
+        loadFiles();
+      } else {
+        $('loginError').textContent = 'Incorrect password. Please try again.';
+      }
+    }catch(err){
+      $('loginError').textContent = 'Connection error: ' + err.message;
+    }finally{
+      label.textContent = 'Unlock';
+      btn.disabled = false;
+    }
+  });
+
+  async function loadSettings(){
+    try{
+      const s = await apiCall('getSettings', {});
+      applyTheme(s.darkMode === 'true');
+      sortOrder = s.sortOrder || 'newest';
+      viewMode = s.viewMode || 'grid';
+      $('sortSelect').value = sortOrder;
+      $('defaultSortSelect').value = sortOrder;
+      $('defaultViewSelect').value = viewMode;
+      setViewMode(viewMode, true);
+    }catch(e){ /* non-fatal */ }
+  }
+
+  // ============ LOAD FILES ============
+  async function loadFiles(){
+    $('loadingState').style.display = 'block';
+    $('fileGrid').style.display = 'none';
+    $('emptyState').style.display = 'none';
+    try{
+      const data = await apiCall('list', {});
+      files = data.files || [];
+      renderCounts();
+      renderTagChips();
+      renderFiles();
+      loadStorageStats();
+    }catch(err){
+      showToast('Could not load files: ' + err.message, true);
+    }finally{
+      $('loadingState').style.display = 'none';
+    }
+  }
+
+  function renderCounts(){
+    const visible = files.filter(f => String(f.IsTrash)!=='true');
+    const cats = { All:0, Image:0, Doc:0, PDF:0, Other:0, Note:0, Voice:0 };
+    visible.forEach(f => {
+      if(String(f.IsVault)==='true' && !vaultUnlocked) return;
+      cats.All++;
+      if(cats[f.Category] !== undefined) cats[f.Category]++;
+    });
+    cats.Favorites = visible.filter(f => String(f.IsFavorite)==='true' && (vaultUnlocked || String(f.IsVault)!=='true')).length;
+    cats.Trash = files.filter(f => String(f.IsTrash)==='true').length;
+    Object.keys(cats).forEach(c => { const el = $('cnt-'+c); if(el) el.textContent = cats[c]; });
+  }
+
+  function renderTagChips(){
+    const tagSet = new Set();
+    files.forEach(f => (f.Tags||'').split(',').map(t=>t.trim()).filter(Boolean).forEach(t=>tagSet.add(t)));
+    const wrap = $('tagChips');
+    wrap.innerHTML = '';
+    tagSet.forEach(tag => {
+      const b = document.createElement('button');
+      b.className = 'tag-chip' + (activeTag===tag ? ' active' : '');
+      b.textContent = '#'+tag;
+      b.addEventListener('click', () => { activeTag = activeTag===tag ? null : tag; renderTagChips(); renderFiles(); });
+      wrap.appendChild(b);
+    });
+  }
+
+  function getFiltered(){
+    let list = files.filter(f => {
+      const isTrash = String(f.IsTrash) === 'true';
+      const isVault = String(f.IsVault) === 'true';
+      if(activeCategory === 'Trash') return isTrash;
+      if(isTrash) return false;
+      if(isVault && !vaultUnlocked) return false;
+      if(!isVault && vaultUnlocked && activeCategory !== 'Favorites' && false) return false; // vault view still shows all when unlocked via chips
+      if(activeCategory === 'Favorites') return String(f.IsFavorite) === 'true';
+      const matchesCat = activeCategory === 'All' || f.Category === activeCategory;
+      const matchesTag = !activeTag || (f.Tags||'').split(',').map(t=>t.trim()).includes(activeTag);
+      const q = searchQuery.toLowerCase();
+      const matchesSearch = !q || (f.FileName||'').toLowerCase().includes(q) || (f.Description||'').toLowerCase().includes(q) || (f.NoteContent||'').toLowerCase().includes(q);
+      return matchesCat && matchesTag && matchesSearch;
+    });
+    list.sort((a,b) => {
+      const da = new Date(a.UploadDate), db = new Date(b.UploadDate);
+      return sortOrder === 'oldest' ? da - db : db - da;
+    });
+    return list;
+  }
+
+  function renderFiles(){
+    const list = getFiltered();
+    const grid = $('fileGrid');
+    grid.className = viewMode === 'grid' ? 'file-grid' : 'file-list';
+    grid.innerHTML = '';
+
+    if(list.length === 0){
+      grid.style.display = 'none';
+      $('emptyState').style.display = 'block';
+      $('emptyTitle').textContent = activeCategory === 'Trash' ? 'Trash is empty' : (files.length === 0 ? 'No files yet' : 'Nothing found');
+      return;
+    }
+    $('emptyState').style.display = 'none';
+    grid.style.display = viewMode === 'grid' ? 'grid' : 'flex';
+
+    list.forEach(f => {
+      const el = document.createElement('div');
+      el.className = (viewMode === 'grid' ? 'file-card' : 'file-row') + (selectMode ? ' select-mode' : '') + (selectedIds.has(f.FileID) ? ' selected' : '');
+      el.innerHTML = viewMode === 'grid' ? cardHTML(f) : cardHTML(f);
+      grid.appendChild(el);
+      bindCardActions(el, f);
+    });
+  }
+
+  function cardHTML(f){
+    const isTrash = String(f.IsTrash)==='true';
+    const desc = f.Category === 'Note' ? mdToPlainPreview(f.NoteContent) : (f.Description||'');
+    const tags = (f.Tags||'').split(',').map(t=>t.trim()).filter(Boolean);
+    const tagsHtml = tags.length ? `<div class="tags-row">${tags.map(t=>`<span class="tag-pill">#${escapeHtml(t)}</span>`).join('')}</div>` : '';
+    let actions = `
+        <button class="btn-icon" data-act="view" aria-label="View">${eyeSvg()}</button>`;
+    if(!isTrash){
+      actions += `
+        <button class="btn-icon" data-act="download" aria-label="Download">${downloadSvg()}</button>
+        <button class="btn-icon" data-act="share" aria-label="Share">${shareSvg()}</button>
+        <button class="btn-icon" data-act="edit" aria-label="Edit">${editSvg()}</button>
+        <button class="btn-icon" data-act="delete" aria-label="Trash" style="color:var(--rust);">${trashSvg()}</button>`;
+    } else {
+      actions += `
+        <button class="btn-icon" data-act="restore" aria-label="Restore">${restoreSvg()}</button>
+        <button class="btn-icon" data-act="delete-forever" aria-label="Delete Forever" style="color:var(--rust);">${trashSvg()}</button>`;
+    }
+    return `
+      <input type="checkbox" class="select-check" data-select="1" ${selectedIds.has(f.FileID)?'checked':''}>
+      <div class="card-top">
+        <div class="file-icon ${f.Category}">${iconSvg(f.Category)}</div>
+        <div class="top-right-icons">
+          ${String(f.IsVault)==='true' ? '<span class="vault-badge" title="In Vault">🔒</span>' : ''}
+          <button class="fav-star ${String(f.IsFavorite)==='true'?'active':''}" data-act="fav" aria-label="Favorite">★</button>
+          <span class="cat-tag">${f.Category}</span>
+        </div>
+      </div>
+      <div class="row-main" style="display:flex; flex-direction:column; gap:10px; flex:1; min-width:0;">
+        <div class="file-name">${escapeHtml(f.FileName)}</div>
+        <div class="file-desc ${f.Category==='Note'?'md-preview':''}">${escapeHtml(desc)}</div>
+        ${tagsHtml}
+      </div>
+      <div class="file-meta"><span>${formatDate(f.UploadDate)}</span><span>${f.FileSize||''}</span></div>
+      <div class="card-actions">${actions}</div>
+    `;
+  }
+
+  function bindCardActions(el, f){
+    const q = (sel) => el.querySelector(sel);
+    if(q('[data-act="view"]')) q('[data-act="view"]').addEventListener('click', () => openDetail(f));
+    if(q('[data-act="download"]')) q('[data-act="download"]').addEventListener('click', () => downloadFile(f));
+    if(q('[data-act="share"]')) q('[data-act="share"]').addEventListener('click', () => shareFileAction(f));
+    if(q('[data-act="edit"]')) q('[data-act="edit"]').addEventListener('click', () => f.Category==='Note' ? openNoteEdit(f) : openEdit(f));
+    if(q('[data-act="delete"]')) q('[data-act="delete"]').addEventListener('click', () => openDeleteConfirm(f));
+    if(q('[data-act="restore"]')) q('[data-act="restore"]').addEventListener('click', () => restoreFile(f));
+    if(q('[data-act="delete-forever"]')) q('[data-act="delete-forever"]').addEventListener('click', () => openDeleteForeverConfirm(f));
+    if(q('[data-act="fav"]')) q('[data-act="fav"]').addEventListener('click', () => toggleFavorite(f));
+    const cb = q('[data-select]');
+    if(cb){
+      cb.addEventListener('click', (e) => e.stopPropagation());
+      cb.addEventListener('change', () => {
+        if(cb.checked) selectedIds.add(f.FileID); else selectedIds.delete(f.FileID);
+        updateBulkBar();
+        renderFiles();
+      });
+    }
+  }
+
+  // ============ FAVORITES ============
+  async function toggleFavorite(f){
+    const newVal = !(String(f.IsFavorite)==='true');
+    f.IsFavorite = String(newVal);
+    renderFiles(); renderCounts();
+    try{ await apiCall('updateMeta', { fileId: f.FileID, key: 'IsFavorite', value: newVal }); }
+    catch(err){ showToast('Failed: ' + err.message, true); }
+  }
+
+  // ============ FILTER / SEARCH / VIEW / SORT ============
+  document.querySelectorAll('.chip').forEach(chip => {
+    chip.addEventListener('click', () => {
+      document.querySelectorAll('.chip').forEach(c => c.classList.remove('active'));
+      chip.classList.add('active');
+      activeCategory = chip.dataset.cat;
+      if(activeCategory !== 'All') activeTag = null;
+      renderFiles();
+    });
+  });
+  $('searchInput').addEventListener('input', (e) => { searchQuery = e.target.value; renderFiles(); });
+  $('sortSelect').addEventListener('change', (e) => { sortOrder = e.target.value; renderFiles(); });
+
+  function setViewMode(mode, silent){
+    viewMode = mode;
+    $('gridViewBtn').classList.toggle('active', mode==='grid');
+    $('listViewBtn').classList.toggle('active', mode==='list');
+    if(!silent) renderFiles();
+  }
+  $('gridViewBtn').addEventListener('click', () => setViewMode('grid'));
+  $('listViewBtn').addEventListener('click', () => setViewMode('list'));
+
+  // ============ SELECT MODE + BULK ACTIONS ============
+  $('selectModeBtn').addEventListener('click', () => {
+    selectMode = !selectMode;
+    $('selectModeBtn').classList.toggle('active', selectMode);
+    if(!selectMode){ selectedIds.clear(); updateBulkBar(); }
+    renderFiles();
+  });
+  function updateBulkBar(){
+    const n = selectedIds.size;
+    $('bulkCountText').textContent = n + ' selected';
+    $('bulkBar').classList.toggle('show', selectMode && n > 0);
+  }
+  $('bulkCancelBtn').addEventListener('click', () => { selectedIds.clear(); updateBulkBar(); renderFiles(); });
+  $('bulkDeleteBtn').addEventListener('click', async () => {
+    if(!confirm(selectedIds.size + ' items ko Trash mein bhejna hai?')) return;
+    try{
+      await apiCall('bulkTrash', { fileIds: Array.from(selectedIds) });
+      showToast('Moved to Trash');
+      selectedIds.clear(); updateBulkBar(); selectMode=false; $('selectModeBtn').classList.remove('active');
+      loadFiles();
+    }catch(err){ showToast('Failed: ' + err.message, true); }
+  });
+  $('bulkDownloadBtn').addEventListener('click', async () => {
+    showToast('Preparing zip...');
+    try{
+      const zip = new JSZip();
+      for(const id of selectedIds){
+        const f = files.find(x => x.FileID === id);
+        if(!f) continue;
+        if(f.Category === 'Note'){
+          zip.file((f.FileName||'note')+'.md', f.NoteContent||'');
+        } else {
+          const data = await apiCall('download', { fileId: id });
+          zip.file(data.fileName || f.FileName, data.fileData, { base64: true });
+        }
+      }
+      const content = await zip.generateAsync({ type: 'blob' });
+      triggerDownload(content, 'AKSFU-selected-files.zip');
+      showToast('Zip ready ✅');
+    }catch(err){ showToast('Zip failed: ' + err.message, true); }
+  });
+  function triggerDownload(blob, name){
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(()=>URL.revokeObjectURL(url), 4000);
+  }
+
+  // ============ TAG INPUT WIDGET ============
+  function makeTagWidget(wrapId, inputId, tagsArrRef){
+    const wrap = $(wrapId), input = $(inputId);
+    function render(){
+      wrap.querySelectorAll('.tag-pill').forEach(p=>p.remove());
+      tagsArrRef.arr.forEach((t,i) => {
+        const pill = document.createElement('span');
+        pill.className = 'tag-pill';
+        pill.innerHTML = '#'+escapeHtml(t)+' <button type="button">×</button>';
+        pill.querySelector('button').addEventListener('click', ()=>{ tagsArrRef.arr.splice(i,1); render(); });
+        wrap.insertBefore(pill, input);
+      });
+    }
+    input.addEventListener('keydown', (e) => {
+      if(e.key === 'Enter' && input.value.trim()){
+        e.preventDefault();
+        tagsArrRef.arr.push(input.value.trim());
+        input.value = '';
+        render();
+      }
+    });
+    return { render, reset: () => { tagsArrRef.arr.length = 0; render(); } };
+  }
+  const uploadTagsRef = { arr: uploadTags };
+  const noteTagsRef = { arr: noteTags };
+  const editTagsRef = { arr: editTags };
+  const uploadTagWidget = makeTagWidget('uploadTagWrap','uploadTagInput', uploadTagsRef);
+  const noteTagWidget = makeTagWidget('noteTagWrap','noteTagInput', noteTagsRef);
+  const editTagWidget = makeTagWidget('editTagWrap','editTagInput', editTagsRef);
+
+  // ============ UPLOAD MODAL ============
+  $('uploadBtn').addEventListener('click', () => {
+    selectedFileObj = null;
+    $('fileInput').value = '';
+    $('titleInput').value = '';
+    $('descInput').value = '';
+    $('chosenFileName').textContent = '';
+    $('dropzoneText').textContent = 'Click karo ya file yaha drag karo';
+    $('uploadVaultToggle').checked = false;
+    uploadTagWidget.reset();
+    $('uploadOverlay').style.display = 'flex';
+  });
+  $('cancelUploadBtn').addEventListener('click', () => $('uploadOverlay').style.display = 'none');
+  $('uploadOverlay').addEventListener('click', (e) => { if(e.target.id === 'uploadOverlay') $('uploadOverlay').style.display = 'none'; });
+  $('dropzone').addEventListener('click', () => $('fileInput').click());
+  $('dropzone').addEventListener('dragover', (e) => { e.preventDefault(); $('dropzone').classList.add('drag'); });
+  $('dropzone').addEventListener('dragleave', () => $('dropzone').classList.remove('drag'));
+  $('dropzone').addEventListener('drop', (e) => { e.preventDefault(); $('dropzone').classList.remove('drag'); if(e.dataTransfer.files.length) handleFileChosen(e.dataTransfer.files[0]); });
+  $('fileInput').addEventListener('change', (e) => { if(e.target.files.length) handleFileChosen(e.target.files[0]); });
+  function handleFileChosen(file){
+    selectedFileObj = file;
+    $('chosenFileName').textContent = file.name;
+    $('dropzoneText').textContent = 'File chuni gayi:';
+    $('titleInput').value = file.name;
+  }
+  $('submitUploadBtn').addEventListener('click', async () => {
+    if(!selectedFileObj){ showToast('Please choose a file first', true); return; }
+    const title = $('titleInput').value.trim() || selectedFileObj.name;
+    const desc = $('descInput').value.trim();
+    const btn = $('submitUploadBtn'); const label = $('uploadBtnLabel');
+    label.innerHTML = '<span class="spin"></span>'; btn.disabled = true;
+    try{
+      const base64 = await fileToBase64(selectedFileObj);
+      await apiCall('upload', {
+        fileData: base64, mimeType: selectedFileObj.type || 'application/octet-stream',
+        originalFileName: selectedFileObj.name, fileName: title, description: desc,
+        tags: uploadTags.join(','), isVault: $('uploadVaultToggle').checked
+      });
+      showToast('File uploaded ✅');
+      $('uploadOverlay').style.display = 'none';
+      loadFiles();
+    }catch(err){ showToast('Upload failed: ' + err.message, true); }
+    finally{ label.textContent = 'Save'; btn.disabled = false; }
+  });
+
+  // ============ NOTES ============
+  $('noteBtn').addEventListener('click', () => {
+    editingNote = null;
+    $('noteModalTitle').textContent = 'New Note';
+    $('noteTitleInput').value = '';
+    $('noteContentInput').value = '';
+    $('noteVaultToggle').checked = false;
+    noteRecordedBlob = null;
+    $('noteRecordLabel').textContent = 'Attach Voice Note';
+    $('noteRecordStatus').textContent = '';
+    noteTagWidget.reset();
+    $('noteOverlay').style.display = 'flex';
+  });
+  function openNoteEdit(f){
+    editingNote = f;
+    $('noteModalTitle').textContent = 'Edit Note';
+    $('noteTitleInput').value = f.FileName;
+    $('noteContentInput').value = f.NoteContent || '';
+    $('noteVaultToggle').checked = String(f.IsVault) === 'true';
+    noteTagWidget.reset();
+    (f.Tags||'').split(',').map(t=>t.trim()).filter(Boolean).forEach(t=>noteTags.push(t));
+    noteTagWidget.render();
+    $('noteOverlay').style.display = 'flex';
+  }
+  $('cancelNoteBtn').addEventListener('click', () => { stopRecording(true); $('noteOverlay').style.display = 'none'; });
+  $('noteOverlay').addEventListener('click', (e) => { if(e.target.id==='noteOverlay'){ stopRecording(true); $('noteOverlay').style.display = 'none'; } });
+
+  $('saveNoteBtn').addEventListener('click', async () => {
+    const title = $('noteTitleInput').value.trim();
+    const content = $('noteContentInput').value;
+    if(!title){ showToast('Title required', true); return; }
+    const btn = $('saveNoteBtn'); const label = $('noteBtnLabel');
+    label.innerHTML = '<span class="spin"></span>'; btn.disabled = true;
+    try{
+      if(editingNote){
+        await apiCall('updateNote', { fileId: editingNote.FileID, title, content, tags: noteTags.join(',') });
+      } else {
+        await apiCall('saveNote', { title, content, tags: noteTags.join(','), isVault: $('noteVaultToggle').checked });
+      }
+      if(noteRecordedBlob){
+        const base64 = await blobToBase64(noteRecordedBlob);
+        await apiCall('upload', {
+          fileData: base64, mimeType: 'audio/webm', originalFileName: title+'-voice.webm',
+          fileName: title + ' (voice)', description: 'Voice note attached to "'+title+'"',
+          category: 'Voice', tags: noteTags.join(','), isVault: $('noteVaultToggle').checked
+        });
+      }
+      showToast('Note saved ✅');
+      $('noteOverlay').style.display = 'none';
+      loadFiles();
+    }catch(err){ showToast('Failed: ' + err.message, true); }
+    finally{ label.textContent = 'Save Note'; btn.disabled = false; }
+  });
+
+  // ---- Voice recording (MediaRecorder) ----
+  $('noteRecordBtn').addEventListener('click', async () => {
+    if(mediaRecorder && mediaRecorder.state === 'recording'){ stopRecording(false); return; }
+    try{
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recordedChunks = [];
+      mediaRecorder = new MediaRecorder(stream);
+      mediaRecorder.ondataavailable = (e) => { if(e.data.size>0) recordedChunks.push(e.data); };
+      mediaRecorder.onstop = () => {
+        noteRecordedBlob = new Blob(recordedChunks, { type: 'audio/webm' });
+        stream.getTracks().forEach(t=>t.stop());
+        $('noteRecordLabel').textContent = 'Re-record Voice Note';
+        $('noteRecordStatus').textContent = '🎤 Recorded ✓';
+      };
+      mediaRecorder.start();
+      $('noteRecordLabel').textContent = 'Stop Recording';
+      $('noteRecordStatus').textContent = '● Recording...';
+    }catch(err){ showToast('Mic access denied: ' + err.message, true); }
+  });
+  function stopRecording(discard){
+    if(mediaRecorder && mediaRecorder.state === 'recording'){
+      if(discard) mediaRecorder.onstop = () => { mediaRecorder.stream && mediaRecorder.stream.getTracks().forEach(t=>t.stop()); };
+      mediaRecorder.stop();
+    }
+  }
+
+  // ============ EDIT MODAL ============
+  function openEdit(f){
+    editingFile = f;
+    $('editTitleInput').value = f.FileName;
+    $('editDescInput').value = f.Description || '';
+    editTagWidget.reset();
+    (f.Tags||'').split(',').map(t=>t.trim()).filter(Boolean).forEach(t=>editTags.push(t));
+    editTagWidget.render();
+    $('editOverlay').style.display = 'flex';
+  }
+  $('cancelEditBtn').addEventListener('click', () => $('editOverlay').style.display = 'none');
+  $('editOverlay').addEventListener('click', (e) => { if(e.target.id === 'editOverlay') $('editOverlay').style.display = 'none'; });
+  $('saveEditBtn').addEventListener('click', async () => {
+    if(!editingFile) return;
+    const newName = $('editTitleInput').value.trim();
+    const newDesc = $('editDescInput').value.trim();
+    if(!newName){ showToast('Title cannot be empty', true); return; }
+    const btn = $('saveEditBtn'); const label = $('editBtnLabel');
+    label.innerHTML = '<span class="spin"></span>'; btn.disabled = true;
+    try{
+      await apiCall('update', { fileId: editingFile.FileID, fileName: newName, description: newDesc, tags: editTags.join(',') });
+      showToast('Details updated ✅');
+      $('editOverlay').style.display = 'none';
+      loadFiles();
+    }catch(err){ showToast('Update failed: ' + err.message, true); }
+    finally{ label.textContent = 'Save Changes'; btn.disabled = false; }
+  });
+
+  // ============ DELETE / TRASH / RESTORE ============
+  function openDeleteConfirm(f){
+    deletingFile = f; deletingFile._forever = false;
+    $('deleteModalTitle').textContent = 'Move to Trash?';
+    $('deleteFileName').textContent = '"' + f.FileName + '" will be moved to Trash (auto-deleted after 30 days).';
+    $('deleteBtnLabel').textContent = 'Move to Trash';
+    $('deleteOverlay').style.display = 'flex';
+  }
+  function openDeleteForeverConfirm(f){
+    deletingFile = f; deletingFile._forever = true;
+    $('deleteModalTitle').textContent = 'Delete Forever?';
+    $('deleteFileName').textContent = '"' + f.FileName + '" will be permanently deleted. This cannot be undone.';
+    $('deleteBtnLabel').textContent = 'Delete Forever';
+    $('deleteOverlay').style.display = 'flex';
+  }
+  $('cancelDeleteBtn').addEventListener('click', () => $('deleteOverlay').style.display = 'none');
+  $('deleteOverlay').addEventListener('click', (e) => { if(e.target.id === 'deleteOverlay') $('deleteOverlay').style.display = 'none'; });
+  $('confirmDeleteBtn').addEventListener('click', async () => {
+    if(!deletingFile) return;
+    const btn = $('confirmDeleteBtn'); const label = $('deleteBtnLabel');
+    btn.disabled = true;
+    try{
+      if(deletingFile._forever){
+        await apiCall('delete', { fileId: deletingFile.FileID });
+        showToast('Deleted permanently');
+      } else {
+        await apiCall('trashFile', { fileId: deletingFile.FileID });
+        showToast('Moved to Trash');
+      }
+      $('deleteOverlay').style.display = 'none';
+      loadFiles();
+    }catch(err){ showToast('Failed: ' + err.message, true); }
+    finally{ btn.disabled = false; }
+  });
+  async function restoreFile(f){
+    try{ await apiCall('restoreFile', { fileId: f.FileID }); showToast('Restored ✅'); loadFiles(); }
+    catch(err){ showToast('Failed: ' + err.message, true); }
+  }
+
+  // ============ DOWNLOAD / SHARE ============
+  async function downloadFile(f){
+    if(f.Category === 'Note'){
+      const blob = new Blob([f.NoteContent||''], { type: 'text/markdown' });
+      triggerDownload(blob, (f.FileName||'note')+'.md');
+      return;
+    }
+    try{
+      showToast('Preparing download...');
+      const data = await apiCall('download', { fileId: f.FileID });
+      const byteChars = atob(data.fileData);
+      const byteNumbers = new Array(byteChars.length);
+      for(let i = 0; i < byteChars.length; i++) byteNumbers[i] = byteChars.charCodeAt(i);
+      const blob = new Blob([new Uint8Array(byteNumbers)], { type: data.mimeType || 'application/octet-stream' });
+      triggerDownload(blob, data.fileName || f.FileName);
+    }catch(err){ showToast('Download failed: ' + err.message, true); }
+  }
+  async function shareFileAction(f){
+    if(f.Category === 'Note'){ await navigator.clipboard.writeText(f.NoteContent||''); showToast('Note text copied 📋'); return; }
+    try{
+      showToast('Preparing...');
+      const data = await apiCall('download', { fileId: f.FileID });
+      const byteChars = atob(data.fileData);
+      const byteNumbers = new Array(byteChars.length);
+      for(let i = 0; i < byteChars.length; i++) byteNumbers[i] = byteChars.charCodeAt(i);
+      const fileObj = new File([new Uint8Array(byteNumbers)], data.fileName || f.FileName, { type: data.mimeType || 'application/octet-stream' });
+      if(navigator.canShare && navigator.canShare({ files: [fileObj] })){
+        try{ await navigator.share({ files: [fileObj], title: f.FileName }); return; }
+        catch(e){ if(e.name === 'AbortError') return; }
+      }
+      const linkData = await apiCall('share', { fileId: f.FileID });
+      if(navigator.share){ try{ await navigator.share({ title: f.FileName, text: 'Check this out: ' + f.FileName, url: linkData.link }); return; }catch(e){} }
+      await navigator.clipboard.writeText(linkData.link);
+      showToast('Link copied 📋');
+    }catch(err){ showToast('Share failed: ' + err.message, true); }
+  }
+
+  // ============ DETAIL / VIEW SCREEN ============
+  function openDetail(f){
+    currentDetailFile = f;
+    mainScreen.style.display = 'none';
+    detailScreen.style.display = 'flex';
+    $('detailTitle').textContent = f.FileName;
+    const frame = $('detailFrame');
+    if(f.Category === 'Note'){
+      frame.outerHTML = `<div class="note-render" id="detailFrame">${mdToHtml(f.NoteContent)}</div>`;
+    } else if(f.Category === 'Voice'){
+      frame.innerHTML = `<div style="padding:40px;"><audio controls src="https://drive.google.com/uc?export=download&id=${f.FileID}" style="width:320px;"></audio></div>`;
+    } else if(f.Category === 'Image' || f.Category === 'PDF' || f.Category === 'Doc'){
+      frame.innerHTML = `<iframe src="https://drive.google.com/file/d/${f.FileID}/preview" allow="autoplay"></iframe>`;
+    } else {
+      frame.innerHTML = `<div class="detail-fallback"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg><p>Preview isn't available for this file type.<br>Use the Download button to open it.</p></div>`;
+    }
+  }
+  $('backBtn').addEventListener('click', () => {
+    detailScreen.style.display = 'none'; mainScreen.style.display = 'flex'; currentDetailFile = null;
+    loadFiles();
+  });
+  $('detailDownloadBtn').addEventListener('click', () => { if(currentDetailFile) downloadFile(currentDetailFile); });
+  $('detailShareBtn').addEventListener('click', () => { if(currentDetailFile) shareFileAction(currentDetailFile); });
+
+  // ============ SETTINGS SCREEN ============
+  $('settingsBtn').addEventListener('click', () => { mainScreen.style.display='none'; settingsScreen.style.display='flex'; loadStorageChart(); });
+  $('settingsBackBtn').addEventListener('click', () => { settingsScreen.style.display='none'; mainScreen.style.display='flex'; loadFiles(); });
+  $('darkModeToggle').addEventListener('change', (e) => {
+    applyTheme(e.target.checked);
+    apiCall('updateSetting', { key: 'darkMode', value: e.target.checked });
+  });
+  $('defaultViewSelect').addEventListener('change', (e) => { apiCall('updateSetting', { key:'viewMode', value:e.target.value }); });
+  $('defaultSortSelect').addEventListener('change', (e) => { apiCall('updateSetting', { key:'sortOrder', value:e.target.value }); sortOrder = e.target.value; $('sortSelect').value = sortOrder; });
+
+  $('changeLoginPwRow').addEventListener('click', () => { $('newLoginPwInput').value=''; $('newLoginAnswerInput').value=''; $('changeLoginPwOverlay').style.display='flex'; });
+  $('cancelChangeLoginPw').addEventListener('click', () => $('changeLoginPwOverlay').style.display='none');
+  $('saveChangeLoginPw').addEventListener('click', async () => {
+    const pw = $('newLoginPwInput').value.trim();
+    if(!pw){ showToast('Enter a password', true); return; }
+    try{ await apiCall('setPassword', { context:'login', password: pw, answer: $('newLoginAnswerInput').value.trim() }); showToast('Login password updated ✅'); $('changeLoginPwOverlay').style.display='none'; }
+    catch(err){ showToast('Failed: ' + err.message, true); }
+  });
+  $('changeVaultPinRow').addEventListener('click', () => { $('newVaultPinInput').value=''; $('newVaultAnswerInput').value=''; $('changeVaultPinOverlay').style.display='flex'; });
+  $('cancelChangeVaultPin').addEventListener('click', () => $('changeVaultPinOverlay').style.display='none');
+  $('saveChangeVaultPin').addEventListener('click', async () => {
+    const pin = $('newVaultPinInput').value.trim();
+    if(!/^\d{4}$/.test(pin)){ showToast('PIN must be 4 digits', true); return; }
+    try{ await apiCall('setPassword', { context:'vault', password: pin, answer: $('newVaultAnswerInput').value.trim() }); showToast('Vault PIN updated ✅'); $('changeVaultPinOverlay').style.display='none'; }
+    catch(err){ showToast('Failed: ' + err.message, true); }
+  });
+
+  $('emptyTrashRow').addEventListener('click', async () => {
+    if(!confirm('Permanently delete everything in Trash?')) return;
+    try{ await apiCall('emptyTrash', {}); showToast('Trash emptied ✅'); loadFiles(); }
+    catch(err){ showToast('Failed: ' + err.message, true); }
+  });
+
+  $('exportZipRow').addEventListener('click', async () => {
+    $('exportZipStatus').innerHTML = '<span class="spin dark"></span>';
+    try{
+      const zip = new JSZip();
+      for(const f of files.filter(x=>String(x.IsTrash)!=='true')){
+        if(f.Category === 'Note'){ zip.file('Notes/'+(f.FileName||'note')+'.md', f.NoteContent||''); continue; }
+        try{
+          const data = await apiCall('download', { fileId: f.FileID });
+          zip.file('Files/'+(data.fileName||f.FileName), data.fileData, { base64: true });
+        }catch(e){}
+      }
+      const content = await zip.generateAsync({ type: 'blob' });
+      triggerDownload(content, 'AKSFU-backup.zip');
+      showToast('Backup ready ✅');
+    }catch(err){ showToast('Backup failed: ' + err.message, true); }
+    finally{ $('exportZipStatus').textContent = '›'; }
+  });
+
+  // ---- Storage stats ----
+  let storageChartInstance = null;
+  async function loadStorageStats(){
+    try{
+      const s = await apiCall('getStorageStats', {});
+      const totalMb = (s.totalKb/1024).toFixed(2);
+      $('storageBadgeText').textContent = totalMb + ' MB used';
+      $('storageBadgeBar').style.width = Math.min(100, (s.totalKb/1024/500)*100) + '%'; // scaled against a soft 500MB reference
+      window._storageStats = s;
+    }catch(e){}
+  }
+  function loadStorageChart(){
+    const s = window._storageStats;
+    if(!s) return;
+    $('storageTotalText').textContent = (s.totalKb/1024).toFixed(2) + ' MB used across ' + Object.keys(s.byCategory).length + ' categories';
+    const labels = Object.keys(s.byCategory);
+    const values = labels.map(l => +(s.byCategory[l]).toFixed(1));
+    const colors = ['#2F5233','#A9502C','#B5872A','#5B3E9E','#2A5C70','#7C8A7E'];
+    const legend = $('storageLegend');
+    legend.innerHTML = labels.map((l,i)=>`<span><i style="background:${colors[i%colors.length]}"></i>${l}: ${values[i]} KB</span>`).join('');
+    if(storageChartInstance) storageChartInstance.destroy();
+    if(window.Chart){
+      storageChartInstance = new Chart($('storagePieChart'), {
+        type: 'pie',
+        data: { labels, datasets: [{ data: values, backgroundColor: colors }] },
+        options: { plugins: { legend: { display:false } } }
+      });
+    }
+  }
+
+  // ============ VAULT ============
+  $('vaultBtn').addEventListener('click', () => {
+    if(vaultUnlocked){ vaultUnlocked = false; $('vaultBtn').classList.remove('active'); showToast('Vault locked'); loadFiles(); return; }
+    document.querySelectorAll('.vault-pin-box').forEach(b=>b.value='');
+    $('vaultPinError').textContent = '';
+    $('vaultPinOverlay').style.display = 'flex';
+    setTimeout(()=>document.querySelector('.vault-pin-box').focus(), 50);
+  });
+  document.querySelectorAll('.vault-pin-box').forEach((box, idx, arr) => {
+    box.addEventListener('input', () => { if(box.value && arr[idx+1]) arr[idx+1].focus(); });
+  });
+  $('cancelVaultPinBtn').addEventListener('click', () => $('vaultPinOverlay').style.display='none');
+  $('submitVaultPinBtn').addEventListener('click', async () => {
+    const pin = Array.from(document.querySelectorAll('.vault-pin-box')).map(b=>b.value).join('');
+    try{
+      const res = await apiCall('verifyVaultPin', { pin });
+      if(res.success){
+        vaultUnlocked = true; $('vaultBtn').classList.add('active');
+        $('vaultPinOverlay').style.display = 'none';
+        document.querySelectorAll('.chip').forEach(c=>c.classList.remove('active'));
+        document.querySelector('[data-cat="All"]').classList.add('active');
+        activeCategory = 'All';
+        showToast('Vault unlocked 🔓');
+        loadFiles();
+      } else { $('vaultPinError').textContent = 'Incorrect PIN'; }
+    }catch(err){ $('vaultPinError').textContent = 'Error: ' + err.message; }
+  });
+
+  // ============ CAMERA / SCANNER / PDF MAKER ============
+  $('cameraBtn').addEventListener('click', openCamera);
+  async function openCamera(){
+    $('cameraOverlay').style.display = 'flex';
+    try{
+      cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      $('cameraVideo').srcObject = cameraStream;
+    }catch(err){ showToast('Camera access failed: ' + err.message, true); $('cameraOverlay').style.display='none'; }
+  }
+  function closeCamera(){
+    if(cameraStream) cameraStream.getTracks().forEach(t=>t.stop());
+    $('cameraOverlay').style.display = 'none';
+  }
+  $('cancelCameraBtn').addEventListener('click', closeCamera);
+  $('modeNormalBtn').addEventListener('click', () => { cameraMode='normal'; $('modeNormalBtn').classList.add('active'); $('modeScannerBtn').classList.remove('active'); });
+  $('modeScannerBtn').addEventListener('click', () => { cameraMode='scanner'; $('modeScannerBtn').classList.add('active'); $('modeNormalBtn').classList.remove('active'); });
+
+  $('captureBtn').addEventListener('click', () => {
+    const video = $('cameraVideo'); const canvas = $('cameraCanvas');
+    canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+    canvas.getContext('2d').drawImage(video, 0, 0);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+    closeCamera();
+    if(cameraMode === 'normal'){
+      canvas.toBlob(async (blob) => {
+        const btn2 = confirm('Save this photo?');
+        if(!btn2) return;
+        const base64 = await blobToBase64(blob);
+        try{
+          await apiCall('upload', { fileData: base64, mimeType:'image/jpeg', originalFileName:'photo-'+Date.now()+'.jpg', fileName:'Photo '+new Date().toLocaleString(), category:'Image' });
+          showToast('Photo saved ✅'); loadFiles();
+        }catch(err){ showToast('Upload failed: ' + err.message, true); }
+      }, 'image/jpeg', 0.92);
+    } else {
+      openScanner(dataUrl, canvas.width, canvas.height);
+    }
+  });
+
+  // ---- Scanner: auto-detect corners + draggable adjust ----
+  function openScanner(dataUrl, w, h){
+    const img = new Image();
+    img.onload = () => {
+      scanSrcImage = img;
+      const maxDim = 260; // detection scale
+      const scale = Math.min(1, maxDim / Math.max(w,h));
+      const dCanvas = document.createElement('canvas');
+      dCanvas.width = w*scale; dCanvas.height = h*scale;
+      dCanvas.getContext('2d').drawImage(img, 0, 0, dCanvas.width, dCanvas.height);
+      const guess = autoDetectCorners(dCanvas, w, h, scale);
+      scanCorners = guess;
+      renderScannerStage(img, w, h);
+      $('scannerOverlay').style.display = 'flex';
+    };
+    img.src = dataUrl;
+  }
+  function autoDetectCorners(smallCanvas, fullW, fullH, scale){
+    const ctx = smallCanvas.getContext('2d');
+    const w = smallCanvas.width, h = smallCanvas.height;
+    const data = ctx.getImageData(0,0,w,h).data;
+    const gray = new Float32Array(w*h);
+    for(let i=0;i<w*h;i++){ const r=data[i*4],g=data[i*4+1],b=data[i*4+2]; gray[i] = 0.299*r+0.587*g+0.114*b; }
+    // Sobel edge magnitude
+    const mag = new Float32Array(w*h);
+    for(let y=1;y<h-1;y++){
+      for(let x=1;x<w-1;x++){
+        const gx = gray[(y-1)*w+x+1]+2*gray[y*w+x+1]+gray[(y+1)*w+x+1] - gray[(y-1)*w+x-1]-2*gray[y*w+x-1]-gray[(y+1)*w+x-1];
+        const gy = gray[(y+1)*w+x-1]+2*gray[(y+1)*w+x]+gray[(y+1)*w+x+1] - gray[(y-1)*w+x-1]-2*gray[(y-1)*w+x]-gray[(y-1)*w+x+1];
+        mag[y*w+x] = Math.sqrt(gx*gx+gy*gy);
+      }
+    }
+    // column/row projections to find strongest edge band inset from each side
+    const colSum = new Float32Array(w), rowSum = new Float32Array(h);
+    for(let y=0;y<h;y++) for(let x=0;x<w;x++){ colSum[x]+=mag[y*w+x]; rowSum[y]+=mag[y*w+x]; }
+    function findInset(arr, len){
+      const total = arr.reduce((a,b)=>a+b,0) || 1;
+      let cum=0, start=0;
+      for(let i=0;i<len;i++){ cum+=arr[i]; if(cum > total*0.03){ start=i; break; } }
+      cum=0; let end=len-1;
+      for(let i=len-1;i>=0;i--){ cum+=arr[i]; if(cum > total*0.03){ end=i; break; } }
+      return [start, end];
+    }
+    let [x0,x1] = findInset(colSum, w);
+    let [y0,y1] = findInset(rowSum, h);
+    // fallback to a safe 6% inset if detection collapses
+    if(x1-x0 < w*0.3){ x0=w*0.06; x1=w*0.94; }
+    if(y1-y0 < h*0.3){ y0=h*0.06; y1=h*0.94; }
+    const inv = 1/scale;
+    return [ [x0*inv,y0*inv], [x1*inv,y0*inv], [x1*inv,y1*inv], [x0*inv,y1*inv] ];
+  }
+  function renderScannerStage(img, w, h){
+    const stage = $('scannerStage');
+    stage.innerHTML = '';
+    const displayImg = document.createElement('img');
+    displayImg.src = img.src;
+    stage.appendChild(displayImg);
+    // dots positioned relative to displayed (scaled) image size
+    function place(){
+      const rect = displayImg.getBoundingClientRect();
+      const dispScale = rect.width / w;
+      stage.querySelectorAll('.corner-dot').forEach(d=>d.remove());
+      scanCorners.forEach((pt, i) => {
+        const dot = document.createElement('div');
+        dot.className = 'corner-dot';
+        dot.style.left = (pt[0]*dispScale) + 'px';
+        dot.style.top = (pt[1]*dispScale) + 'px';
+        dot.dataset.idx = i;
+        stage.appendChild(dot);
+        makeDraggable(dot, stage, displayImg, w);
+      });
+    }
+    if(displayImg.complete) place(); else displayImg.onload = place;
+    window.addEventListener('resize', place, { once:true });
+  }
+  function makeDraggable(dot, stage, displayImg, fullW){
+    dot.addEventListener('pointerdown', (e) => {
+      dot.setPointerCapture(e.pointerId);
+      function move(ev){
+        const rect = displayImg.getBoundingClientRect();
+        const dispScale = rect.width / fullW;
+        let x = (ev.clientX - rect.left);
+        let y = (ev.clientY - rect.top);
+        x = Math.max(0, Math.min(rect.width, x));
+        y = Math.max(0, Math.min(rect.height, y));
+        dot.style.left = x+'px'; dot.style.top = y+'px';
+        scanCorners[dot.dataset.idx] = [x/dispScale, y/dispScale];
+      }
+      function up(ev){ dot.releasePointerCapture(e.pointerId); dot.removeEventListener('pointermove', move); dot.removeEventListener('pointerup', up); }
+      dot.addEventListener('pointermove', move);
+      dot.addEventListener('pointerup', up);
+    });
+  }
+  $('cancelScanBtn').addEventListener('click', () => $('scannerOverlay').style.display='none');
+
+  // ---- Perspective transform ----
+  function solveLinear8(A, b){
+    // Gaussian elimination with partial pivoting for an 8x8 system
+    const n = 8;
+    for(let i=0;i<n;i++) A[i].push(b[i]);
+    for(let col=0; col<n; col++){
+      let piv = col;
+      for(let r=col+1;r<n;r++) if(Math.abs(A[r][col]) > Math.abs(A[piv][col])) piv = r;
+      [A[col],A[piv]] = [A[piv],A[col]];
+      const pv = A[col][col] || 1e-9;
+      for(let c=col;c<=n;c++) A[col][c] /= pv;
+      for(let r=0;r<n;r++){
+        if(r===col) continue;
+        const f = A[r][col];
+        for(let c=col;c<=n;c++) A[r][c] -= f*A[col][c];
+      }
+    }
+    return A.map(row => row[n]);
+  }
+  function computePerspective(dstPts, srcPts){
+    // dst(x,y) -> src(X,Y) forward mapping matrix [a..h]
+    const A = [], b = [];
+    for(let i=0;i<4;i++){
+      const [x,y] = dstPts[i], [X,Y] = srcPts[i];
+      A.push([x,y,1,0,0,0,-x*X,-y*X]); b.push(X);
+      A.push([0,0,0,x,y,1,-x*Y,-y*Y]); b.push(Y);
+    }
+    const [a,bb,c,d,e,f,g,h] = solveLinear8(A,b);
+    return (x,y) => {
+      const denom = g*x + h*y + 1;
+      return [ (a*x+bb*y+c)/denom, (d*x+e*y+f)/denom ];
+    };
+  }
+  $('applyScanBtn').addEventListener('click', () => {
+    const outW = 900, outH = Math.round(outW * 1.3);
+    const dstPts = [[0,0],[outW,0],[outW,outH],[0,outH]];
+    const mapFn = computePerspective(dstPts, scanCorners);
+    const srcCanvas = document.createElement('canvas');
+    srcCanvas.width = scanSrcImage.naturalWidth; srcCanvas.height = scanSrcImage.naturalHeight;
+    srcCanvas.getContext('2d').drawImage(scanSrcImage, 0, 0);
+    const srcData = srcCanvas.getContext('2d').getImageData(0,0,srcCanvas.width,srcCanvas.height).data;
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = outW; outCanvas.height = outH;
+    const outCtx = outCanvas.getContext('2d');
+    const outImg = outCtx.createImageData(outW, outH);
+    for(let y=0;y<outH;y++){
+      for(let x=0;x<outW;x++){
+        const [sx,sy] = mapFn(x,y);
+        const ix = Math.round(sx), iy = Math.round(sy);
+        const di = (y*outW+x)*4;
+        if(ix>=0 && ix<srcCanvas.width && iy>=0 && iy<srcCanvas.height){
+          const si = (iy*srcCanvas.width+ix)*4;
+          outImg.data[di]=srcData[si]; outImg.data[di+1]=srcData[si+1]; outImg.data[di+2]=srcData[si+2]; outImg.data[di+3]=255;
+        } else { outImg.data[di]=255; outImg.data[di+1]=255; outImg.data[di+2]=255; outImg.data[di+3]=255; }
+      }
+    }
+    outCtx.putImageData(outImg, 0, 0);
+    scanResultCanvas = outCanvas;
+    scanResultFilter = 'color';
+    $('scannerOverlay').style.display = 'none';
+    showScanResult();
+  });
+
+  function applyFilterToCanvas(srcCanvas, mode){
+    const c = document.createElement('canvas'); c.width = srcCanvas.width; c.height = srcCanvas.height;
+    const ctx = c.getContext('2d'); ctx.drawImage(srcCanvas,0,0);
+    if(mode === 'color') return c;
+    const imgData = ctx.getImageData(0,0,c.width,c.height);
+    const d = imgData.data;
+    for(let i=0;i<d.length;i+=4){
+      let gray = 0.299*d[i]+0.587*d[i+1]+0.114*d[i+2];
+      if(mode === 'enhance'){
+        gray = (gray-128)*1.35 + 128 + 15;
+      } else if(mode === 'bw'){
+        gray = gray > 155 ? 255 : (gray < 90 ? 0 : gray*1.4);
+      }
+      gray = Math.max(0, Math.min(255, gray));
+      d[i]=d[i+1]=d[i+2]=gray;
+    }
+    ctx.putImageData(imgData,0,0);
+    return c;
+  }
+  function showScanResult(){
+    const stage = $('scanResultStage');
+    stage.innerHTML = '';
+    const filtered = applyFilterToCanvas(scanResultCanvas, scanResultFilter);
+    stage.appendChild(filtered);
+    $('scanResultOverlay').style.display = 'flex';
+  }
+  ['filterColorBtn','filterBwBtn','filterEnhanceBtn'].forEach((id) => {
+    $(id).addEventListener('click', () => {
+      document.querySelectorAll('.scan-filter-row .btn').forEach(b=>b.classList.remove('active'));
+      $(id).classList.add('active');
+      scanResultFilter = id==='filterBwBtn' ? 'bw' : (id==='filterEnhanceBtn' ? 'enhance' : 'color');
+      showScanResult();
+    });
+  });
+  $('rescanBtn').addEventListener('click', () => { $('scanResultOverlay').style.display='none'; openCamera(); });
+  $('saveScanBtn').addEventListener('click', () => {
+    const finalCanvas = applyFilterToCanvas(scanResultCanvas, scanResultFilter);
+    finalCanvas.toBlob(async (blob) => {
+      const base64 = await blobToBase64(blob);
+      try{
+        await apiCall('upload', { fileData: base64, mimeType:'image/jpeg', originalFileName:'scan-'+Date.now()+'.jpg', fileName:'Scan '+new Date().toLocaleString(), category:'Image' });
+        showToast('Scan saved ✅'); $('scanResultOverlay').style.display='none'; loadFiles();
+      }catch(err){ showToast('Upload failed: ' + err.message, true); }
+    }, 'image/jpeg', 0.92);
+  });
+  $('addToPdfBtn').addEventListener('click', () => {
+    const finalCanvas = applyFilterToCanvas(scanResultCanvas, scanResultFilter);
+    finalCanvas.toBlob((blob) => {
+      pdfPages.push({ name: 'Scan-'+(pdfPages.length+1)+'.jpg', dataUrl: finalCanvas.toDataURL('image/jpeg',0.9), blob });
+      $('scanResultOverlay').style.display = 'none';
+      openPdfMaker();
+    }, 'image/jpeg', 0.9);
+  });
+
+  // ---- PDF Maker ----
+  function openPdfMaker(){ renderPdfPageList(); $('pdfMakerOverlay').style.display = 'flex'; }
+  function renderPdfPageList(){
+    const list = $('pdfPageList');
+    list.innerHTML = '';
+    pdfPages.forEach((p, i) => {
+      const row = document.createElement('div'); row.className = 'pdf-page-item';
+      row.innerHTML = `<img src="${p.dataUrl}"><span class="pname">Page ${i+1} — ${escapeHtml(p.name)}</span>
+        <button class="btn-icon" data-up>${'\u2191'}</button><button class="btn-icon" data-down>${'\u2193'}</button>
+        <button class="btn-icon" data-rm style="color:var(--rust);">${trashSvg()}</button>`;
+      row.querySelector('[data-up]').addEventListener('click', () => { if(i>0){ [pdfPages[i-1],pdfPages[i]]=[pdfPages[i],pdfPages[i-1]]; renderPdfPageList(); } });
+      row.querySelector('[data-down]').addEventListener('click', () => { if(i<pdfPages.length-1){ [pdfPages[i+1],pdfPages[i]]=[pdfPages[i],pdfPages[i+1]]; renderPdfPageList(); } });
+      row.querySelector('[data-rm]').addEventListener('click', () => { pdfPages.splice(i,1); renderPdfPageList(); });
+      list.appendChild(row);
+    });
+  }
+  $('pdfAddCameraBtn').addEventListener('click', () => { $('pdfMakerOverlay').style.display='none'; cameraMode='scanner'; $('modeScannerBtn').click(); openCamera(); });
+  $('pdfAddFileBtn').addEventListener('click', () => $('pdfFileInput').click());
+  $('pdfFileInput').addEventListener('change', (e) => {
+    Array.from(e.target.files).forEach(file => {
+      const reader = new FileReader();
+      reader.onload = () => { pdfPages.push({ name: file.name, dataUrl: reader.result, blob: file }); renderPdfPageList(); };
+      reader.readAsDataURL(file);
+    });
+  });
+  $('cancelPdfBtn').addEventListener('click', () => $('pdfMakerOverlay').style.display='none');
+  $('createPdfBtn').addEventListener('click', async () => {
+    if(pdfPages.length === 0){ showToast('Add at least one page', true); return; }
+    const label = $('createPdfLabel'); label.innerHTML = '<span class="spin"></span>';
+    try{
+      const { jsPDF } = window.jspdf;
+      const pdf = new jsPDF({ unit:'px', format:'a4' });
+      const pw = pdf.internal.pageSize.getWidth(), ph = pdf.internal.pageSize.getHeight();
+      for(let i=0;i<pdfPages.length;i++){
+        if(i>0) pdf.addPage();
+        const img = await loadImage(pdfPages[i].dataUrl);
+        const ratio = Math.min(pw/img.width, ph/img.height);
+        const w = img.width*ratio, h = img.height*ratio;
+        pdf.addImage(pdfPages[i].dataUrl, 'JPEG', (pw-w)/2, (ph-h)/2, w, h);
+      }
+      const blob = pdf.output('blob');
+      const base64 = await blobToBase64(blob);
+      const name = ($('pdfNameInput').value.trim() || 'scanned-document') + '.pdf';
+      await apiCall('upload', { fileData: base64, mimeType:'application/pdf', originalFileName:name, fileName:name, category:'PDF' });
+      showToast('PDF saved ✅');
+      pdfPages = [];
+      $('pdfMakerOverlay').style.display = 'none';
+      loadFiles();
+    }catch(err){ showToast('PDF creation failed: ' + err.message, true); }
+    finally{ label.textContent = 'Create & Save PDF'; }
+  });
+  function loadImage(src){ return new Promise((res)=>{ const img = new Image(); img.onload=()=>res(img); img.src=src; }); }
+
+})();
+</script>
+</body>
+</html>
