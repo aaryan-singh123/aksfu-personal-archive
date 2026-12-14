@@ -53,9 +53,12 @@ All requests are sent as `POST` with `Content-Type: text/plain;charset=utf-8` (A
 
 ### B. Personal Files & Folders (Owner Authenticated; Vault items additionally require `vaultToken`)
 - `list` `{ sessionToken, vaultToken? }` — Returns owned `files` and `folders` (excludes Vault items if Vault is locked).
-- `upload` `{ sessionToken, vaultToken?, fileData, mimeType, originalFileName, fileName?, description?, tags?, parentFolderId?, duplicatePolicy?, isVault?, isEncrypted?, encryptionMeta? }` — Uploads up to 15 MB, saves `PRIVATE` on Drive, records `FileVersions` & `UploadQueue`.
-- `checkDuplicate` `{ sessionToken, vaultToken?, parentFolderId?, fileName?, checksum? }`
-- `download` / `preview` `{ sessionToken, vaultToken?, fileId }` — Returns base64 payload (up to 18 MB) or note markdown after ownership & Vault verification.
+- `upload` `{ sessionToken, vaultToken?, fileData, mimeType, originalFileName, fileName?, description?, tags?, parentFolderId?, duplicatePolicy?, isVault?, isEncrypted?, encryptionMeta? }` — Single-shot upload for files `<= 12 MB`.
+- `initResumableUpload` `{ sessionToken, vaultToken?, originalFileName, fileName?, mimeType, fileSizeBytes, description?, tags?, parentFolderId?, duplicatePolicy?, isVault?, isEncrypted?, encryptionMeta? }` — Initiates a Google Drive API v3 resumable upload session (returns opaque `uploadSessionId` + `8 MB` `chunkSize` without size caps).
+- `uploadResumableChunk` `{ uploadSessionId, start, end, total, chunkData, sessionToken?, vaultToken? }` — Pushes an aligned binary slice to Google Drive (`308` resume / `200` finalize).
+- `cancelResumableUpload` `{ uploadSessionId, sessionToken? }` — Cancels active Drive resumable session.
+- `download` / `preview` `{ sessionToken, vaultToken?, fileId }` — Returns base64 payload (up to 15 MB), note markdown, or `{ chunkedDownload: true, chunkSize, fileSizeBytes }` for larger files.
+- `downloadChunk` `{ sessionToken, vaultToken?, fileId, start, end, isGuestAdmin? }` — Streams byte ranges from Google Drive (`alt=media`).
 - `update` `{ sessionToken, vaultToken?, fileId, fileName?, description?, tags? }`
 - `updateMeta` `{ sessionToken, vaultToken?, fileId, key: 'IsFavorite'|'IsVault'|'IsTrash', value }`
 - `updateTags` `{ sessionToken, vaultToken?, fileId, tags }`
@@ -87,9 +90,8 @@ Guest uploads live completely separately inside Google Drive folder `Document/Gu
 - `guestReserveToken` `{}` — Reserves an active-unique 4-digit numeric token (`1000`–`9999`, expanding to 5 digits only if active slots fill).
 - `guestList` `{ parentFolderId?, accessToken? }` — Returns non-expired Public folders/files at root, or navigates an authorized Public/Token-unlocked folder.
 - `guestUnlockByToken` `{ token, clientId? }` — Rate-limited 4-digit token lookup revealing matching active Private files/folders.
-- `guestUpload` `{ fileData, mimeType, originalFileName, fileName?, description?, tags?, parentFolderId?, timeline, visibility, accessMode, requestedToken?, batchId?, batchAuth?, accessToken? }`
-- `guestCreateFolder` / `guestSaveNote` / `guestUpdateFolder` / `guestUpdate` / `guestUpdateNote`
-- `guestDownload` / `guestPreview` / `guestGetFolderArchiveManifest`
+- `guestUpload` / `guestInitResumableUpload` / `uploadResumableChunk` — Upload files & folders of any size within Drive storage (files `> 12 MB` stream in 8 MB resumable chunks; executable extensions remain blocked).
+- `guestDownload` / `guestPreview` / `guestDownloadChunk` / `guestGetFolderArchiveManifest`
 - `guestDeleteFile` / `guestDeleteFolder` / `guestBulkDelete` (requires `AccessMode === 'edit'` + valid Private token if private; permanently deletes Drive items and Sheet rows).
 
 ### E. Separated Frontend Pages & Host Setup
@@ -128,11 +130,12 @@ Guest uploads live completely separately inside Google Drive folder `Document/Gu
 
 ---
 
-## 5. Apps Script Architecture Limitations & Practical Alternatives
+## 5. Apps Script Architecture Notes & Practical Limits
 
-- **Single-request upload & download ceiling (~15 MB upload / ~18 MB download):** Google Apps Script Web Apps enforce a 50 MB total HTTP request ceiling, 6-minute execution limit, and ~33% Base64 JSON expansion overhead. Files larger than 15 MB cannot be reliably uploaded via `doPost` Base64 JSON and are rejected early with a clear message rather than failing silently. *Alternative:* Split large archives/PDFs or store links in Bookmarks.
-- **No per-IP address in `doPost(e)`:** Apps Script Web Apps omit client IP headers in `e`. Rate limiting uses `CacheService` action/share buckets (`owner_login`, `vault_pin`, `share_key_<id>`, `guest_create`).
-- **Vault E2E AES-256-GCM encryption requires Web Crypto (`HTTPS` or `localhost`):** If opened over plain `http://` on a LAN IP, browsers disable `crypto.subtle`; AKSFU automatically falls back to server-side PIN-gated protection without falsely claiming encryption.
+- **No App-Level Upload Size Cap (Resumable Drive Chunking):** Files and folders of any size can be uploaded into both Personal and Guest workspaces. Files up to 12 MB upload in a single `doPost` call, while larger files automatically stream in 8 MB binary slices (`32 × 256 KiB`) through server-side Google Drive v3 resumable sessions (`initResumableUpload` / `guestInitResumableUpload` → `uploadResumableChunk`), and downloads > 15 MB stream via `Range` chunks (`downloadChunk` / `guestDownloadChunk`). Only Google Drive's own storage quota and Google's per-account daily upload limits (750 GB/day) apply.
+- **Authorization Scopes:** Because chunked uploads/downloads communicate with Google Drive API v3 via `UrlFetchApp` using `ScriptApp.getOAuthToken()`, Apps Script prompts once upon redeployment to authorize external requests (`script.external_request`). Neither `ScriptApp.getOAuthToken()` nor the Drive upload session URI is ever exposed to the browser or Guest visitors.
+- **No per-IP address in `doPost(e)`:** Apps Script Web Apps omit client IP headers in `e`. Rate limiting uses `CacheService` action/token buckets.
+- **Vault E2E AES-256-GCM encryption:** Browser Web Crypto encrypts Vault files up to 50 MB end-to-end (`HTTPS` or `localhost`); larger Vault files remain strictly server-PIN gated inside the Vault without exhausting browser RAM.
 
 ---
 

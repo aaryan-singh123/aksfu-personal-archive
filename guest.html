@@ -501,7 +501,7 @@
     </div>
 
     <div id="modalQueueList" class="uq-body" style="display:none; padding:0; margin-bottom:10px;"></div>
-    <div style="font-size:11.5px; color:var(--muted);">Max 5 MB per file in Guest Mode (executable scripts blocked).</div>
+    <div style="font-size:11.5px; color:var(--muted);">Chunked Drive upload enabled — upload files &amp; folders of any size within Drive storage (executable scripts blocked).</div>
     <div class="modal-actions">
       <button type="button" class="btn btn-ghost" id="cancelUploadBtn">Cancel</button>
       <button type="button" class="btn btn-primary" id="submitUploadBtn">Upload Now</button>
@@ -730,7 +730,8 @@
   'use strict';
 
   const API_URL = 'https://script.google.com/macros/s/AKfycbx_P8Mte5wurNEKXQ9vrNxdq95UXvQFb0upDxAE2fVMZRdReZp1hWB7ME94jQc17cYI/exec';
-  const MAX_GUEST_BYTES = 5 * 1024 * 1024;
+  const INLINE_UPLOAD_THRESHOLD = 12 * 1024 * 1024;
+  const RESUMABLE_CHUNK_DEFAULT = 8 * 1024 * 1024;
   const BLOCKED_GUEST_EXT = new Set(['exe','bat','cmd','sh','ps1','vbs','vbe','js','jse','wsf','wsh','msi','msp','dll','scr','hta','com','pif','lnk','cpl','reg']);
 
   const $ = id => document.getElementById(id);
@@ -1459,8 +1460,10 @@
           ${item.error ? `<div style="color:var(--rust);font-size:11px;">${escapeHtml(item.error)}</div>` : ''}
         `;
         if(div.querySelector('[data-qc]')) div.querySelector('[data-qc]').addEventListener('click', () => {
+          item.status = 'cancelled'; item.error = 'Cancelled by user';
           if(item.ctrl){ try{ item.ctrl.abort(); }catch(e){} }
-          item.status = 'cancelled'; item.error = 'Cancelled by user'; renderUploadQueues();
+          if(item.uploadSessionId){ apiCall('cancelResumableUpload', { uploadSessionId: item.uploadSessionId }).catch(() => {}); }
+          renderUploadQueues();
         });
         if(div.querySelector('[data-qr]')) div.querySelector('[data-qr]').addEventListener('click', () => {
           item.status = 'queued'; item.progress = 0; item.error = ''; renderUploadQueues(); processUploadQueue();
@@ -1515,16 +1518,6 @@
 
     pendingRawFiles.forEach(file => {
       const ext = (file.name.split('.').pop() || '').toLowerCase();
-      if(file.size > MAX_GUEST_BYTES){
-        uploadQueue.push({
-          id: 'q_' + Math.random().toString(36).slice(2), file,
-          title: (!hasRelFolder && pendingRawFiles.length === 1 && customTitle) ? customTitle : file.name,
-          status: 'failed', progress: 0, error: `Exceeds ${formatBytes(MAX_GUEST_BYTES)} Guest limit`,
-          relPath: file.webkitRelativePath || '', desc, tags, batchCfg
-        });
-        rejected++;
-        return;
-      }
       if(BLOCKED_GUEST_EXT.has(ext)){
         uploadQueue.push({
           id: 'q_' + Math.random().toString(36).slice(2), file, title: file.name,
@@ -1544,7 +1537,7 @@
 
     renderUploadQueues();
     $('uploadQueuePanel').classList.add('show');
-    if(rejected) showToast(`${rejected} file(s) blocked by size/type rules`, true);
+    if(rejected) showToast(`${rejected} executable file(s) blocked`, true);
     pendingRawFiles = [];
     $('chosenFileName').textContent = '';
     $('uploadOverlay').style.display = 'none';
@@ -1587,6 +1580,76 @@
     return curParent;
   }
 
+  async function uploadGuestFileResumable(next, targetFolderId){
+    const cfg = next.batchCfg;
+    const initRes = await apiCall('guestInitResumableUpload', {
+      mimeType: next.file.type || 'application/octet-stream',
+      originalFileName: next.file.name,
+      fileName: next.title,
+      fileSizeBytes: next.file.size,
+      description: next.desc,
+      tags: next.tags,
+      parentFolderId: targetFolderId,
+      timeline: cfg.timeline,
+      visibility: cfg.visibility,
+      accessMode: cfg.accessMode,
+      requestedToken: cfg.finalToken || cfg.requestedToken,
+      accessToken: cfg.finalToken || cfg.accessToken,
+      batchId: cfg.batchId,
+      batchAuth: cfg.batchAuth || ''
+    });
+    if(initRes.tokenNumber && !cfg.finalToken) cfg.finalToken = initRes.tokenNumber;
+    next.uploadSessionId = initRes.uploadSessionId;
+    const chunkSize = initRes.chunkSize || RESUMABLE_CHUNK_DEFAULT;
+    let offset = 0;
+    let lastRes = null;
+
+    while(offset < next.file.size){
+      if(next.status === 'cancelled') throw new Error('Cancelled');
+      const end = Math.min(offset + chunkSize, next.file.size) - 1;
+      const b64 = await fileToBase64(next.file.slice(offset, end + 1));
+
+      let chunkRes = null;
+      let attempts = 0;
+      while(attempts < 3){
+        if(next.status === 'cancelled') throw new Error('Cancelled');
+        attempts++;
+        const ctrl = new AbortController();
+        next.ctrl = ctrl;
+        try{
+          const r = await fetch(API_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({
+              action: 'uploadResumableChunk',
+              uploadSessionId: next.uploadSessionId,
+              start: offset, end, total: next.file.size, chunkData: b64
+            }),
+            signal: ctrl.signal
+          });
+          if(!r.ok) throw new Error('HTTP ' + r.status);
+          chunkRes = await r.json();
+          if(chunkRes.retryable && attempts < 3) continue;
+          if(chunkRes.error) throw new Error(chunkRes.error);
+          break;
+        }catch(err){
+          if(err && err.name === 'AbortError') throw new Error('Cancelled');
+          if(attempts >= 3) throw err;
+          await new Promise(rs => setTimeout(rs, 800 * attempts));
+        }
+      }
+      if(chunkRes.completed){
+        lastRes = chunkRes;
+        next.progress = 100; renderUploadQueues();
+        break;
+      }
+      offset = typeof chunkRes.nextOffset === 'number' ? chunkRes.nextOffset : (end + 1);
+      next.progress = Math.min(99, Math.round((offset / next.file.size) * 100));
+      renderUploadQueues();
+    }
+    return lastRes || { tokenNumber: initRes.tokenNumber };
+  }
+
   async function processUploadQueue(){
     if(uploadProcessing) return;
     uploadProcessing = true;
@@ -1602,34 +1665,33 @@
       const cfg = next.batchCfg;
       try{
         const targetFolderId = await resolveBatchFolder(cfg, next.relPath, next.desc, next.tags);
-        const b64 = await fileToBase64(next.file);
-        next.progress = 20; renderUploadQueues();
+        let res;
+        if(next.file.size <= INLINE_UPLOAD_THRESHOLD){
+          const b64 = await fileToBase64(next.file);
+          next.progress = 20; renderUploadQueues();
+          res = await corsSimpleUploadCall({
+            action: 'guestUpload',
+            fileData: b64,
+            mimeType: next.file.type || 'application/octet-stream',
+            originalFileName: next.file.name,
+            fileName: next.title,
+            description: next.desc,
+            tags: next.tags,
+            parentFolderId: targetFolderId,
+            timeline: cfg.timeline,
+            visibility: cfg.visibility,
+            accessMode: cfg.accessMode,
+            requestedToken: cfg.finalToken || cfg.requestedToken,
+            accessToken: cfg.finalToken || cfg.accessToken,
+            batchId: cfg.batchId,
+            batchAuth: cfg.batchAuth || ''
+          }, (pct) => { next.progress = Math.max(20, pct); renderUploadQueues(); }, (ctrl) => { next.ctrl = ctrl; });
+        } else {
+          res = await uploadGuestFileResumable(next, targetFolderId);
+        }
 
-        const payload = {
-          action: 'guestUpload',
-          fileData: b64,
-          mimeType: next.file.type || 'application/octet-stream',
-          originalFileName: next.file.name,
-          fileName: next.title,
-          description: next.desc,
-          tags: next.tags,
-          parentFolderId: targetFolderId,
-          timeline: cfg.timeline,
-          visibility: cfg.visibility,
-          accessMode: cfg.accessMode,
-          requestedToken: cfg.finalToken || cfg.requestedToken,
-          accessToken: cfg.finalToken || cfg.accessToken,
-          batchId: cfg.batchId,
-          batchAuth: cfg.batchAuth || ''
-        };
-
-        const res = await corsSimpleUploadCall(
-          payload,
-          (pct) => { next.progress = Math.max(20, pct); renderUploadQueues(); },
-          (ctrl) => { next.ctrl = ctrl; }
-        );
-        if(res.tokenNumber && !cfg.finalToken) cfg.finalToken = res.tokenNumber;
-        if(cfg.isRoot && cfg.visibility === 'private' && (cfg.finalToken || res.tokenNumber) && !seenBatchPopup.has(cfg.batchId)){
+        if(res && res.tokenNumber && !cfg.finalToken) cfg.finalToken = res.tokenNumber;
+        if(cfg.isRoot && cfg.visibility === 'private' && (cfg.finalToken || (res && res.tokenNumber)) && !seenBatchPopup.has(cfg.batchId)){
           seenBatchPopup.add(cfg.batchId);
           tokenPopupsToShow.push(cfg.finalToken || res.tokenNumber);
         }
@@ -1899,6 +1961,25 @@
   }
   $('closePreviewBtn').addEventListener('click', closePreview);
 
+  async function resolveGuestBlobPayload(d, accessToken){
+    if(d.chunkedDownload){
+      const chunkSize = d.chunkSize || (12 * 1024 * 1024);
+      const parts = [];
+      let offset = 0;
+      while(offset < d.fileSizeBytes){
+        const end = Math.min(offset + chunkSize, d.fileSizeBytes) - 1;
+        const ch = await apiCall('guestDownloadChunk', { fileId: d.fileId, start: offset, end, accessToken });
+        const bin = atob(ch.chunkData);
+        const arr = new Uint8Array(bin.length);
+        for(let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+        parts.push(arr);
+        offset = end + 1;
+      }
+      return new Blob(parts, { type: d.mimeType || 'application/octet-stream' });
+    }
+    return b64ToBlob(d.fileData, d.mimeType);
+  }
+
   async function openPreviewModal(f){
     $('previewTitle').firstChild.textContent = f.FileName + ' ';
     $('previewMetaStrip').innerHTML = `
@@ -1918,7 +1999,7 @@
         $('previewFrame').innerHTML = `<div class="md-rendered" style="width:100%; border:none;">${mdToHtml(d.noteContent || f.NoteContent || '')}</div>`;
       } else {
         const d = await apiCall('guestPreview', { fileId: f.FileID, accessToken: tok });
-        const blob = b64ToBlob(d.fileData, d.mimeType);
+        const blob = await resolveGuestBlobPayload(d, tok);
         activePreviewBlobUrl = URL.createObjectURL(blob);
         const m = (d.mimeType || '').toLowerCase();
         if(m.startsWith('image/')){
@@ -1982,7 +2063,8 @@
         triggerDownload(new Blob([d.noteContent || ''], { type:'text/markdown' }), (f.FileName || 'note') + '.md');
       } else {
         const d = await apiCall('guestDownload', { fileId: f.FileID, accessToken: tok });
-        triggerDownload(b64ToBlob(d.fileData, d.mimeType), d.fileName || f.FileName);
+        const blob = await resolveGuestBlobPayload(d, tok);
+        triggerDownload(blob, d.fileName || f.FileName);
       }
       showToast('Download started');
     }catch(err){ showToast(err.message, true); }
@@ -2001,7 +2083,8 @@
           zip.file(item.zipPath, item.noteContent || '');
         } else {
           const d = await apiCall('guestDownload', { fileId: item.fileId, accessToken: tok });
-          zip.file(item.zipPath, b64ToBlob(d.fileData, d.mimeType));
+          const fBlob = await resolveGuestBlobPayload(d, tok);
+          zip.file(item.zipPath, fBlob);
         }
       }
       const blob = await zip.generateAsync({ type:'blob' });

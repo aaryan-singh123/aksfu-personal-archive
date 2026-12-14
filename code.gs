@@ -8,7 +8,7 @@ const CONFIG = {
   DOCUMENT_FOLDER_ID: '1Ec0_7WjA-gSmvZannIp5VSzeIkY3bak3', // Existing AKSFU/Document folder ID
   LEGACY_FILES_SHEET: 'aks_database',
   LEGACY_SETTINGS_SHEET: 'Settings',
-  SCHEMA_VERSION: '3.1.0',
+  SCHEMA_VERSION: '3.2.0',
   OWNER_ID: 'owner_1',
   TRASH_RETENTION_DAYS: 30,
   SESSION_TTL_HOURS: 12,
@@ -16,13 +16,13 @@ const CONFIG = {
   GUEST_RETENTION_HOURS: 24,
   SHARE_SESSION_TTL_MINUTES: 120,
   HASH_ITERATIONS: 25,
-  MAX_PERSONAL_UPLOAD_BYTES: 15 * 1024 * 1024, // 15 MB (safe under GAS 50MB payload & 6-min execution limit)
-  MAX_GUEST_FILE_BYTES: 5 * 1024 * 1024,       // 5 MB per guest file
-  MAX_GUEST_FILES: 200,
-  MAX_GUEST_TOTAL_BYTES: 250 * 1024 * 1024,
-  MAX_INLINE_TRANSFER_BYTES: 18 * 1024 * 1024, // Max single-response base64 download/preview
-  MAX_FOLDER_COPY_ITEMS: 50,                   // Guard against GAS timeout on huge recursive folder copies
-  RATE_LIMIT_WINDOW_SEC: 900,                  // 15 minutes
+  INLINE_UPLOAD_THRESHOLD_BYTES: 12 * 1024 * 1024, // Single-shot fast upload up to 12 MB
+  RESUMABLE_CHUNK_BYTES: 8 * 1024 * 1024,          // Exact multiple of 256 KiB (32 * 262,144) for Drive resumable uploads
+  MAX_SINGLE_REQUEST_BYTES: 34 * 1024 * 1024,      // Safety guard for single-shot non-chunked JSON body
+  MAX_INLINE_TRANSFER_BYTES: 15 * 1024 * 1024,     // Files larger than 15 MB stream cleanly via chunked Range downloads
+  DOWNLOAD_CHUNK_BYTES: 12 * 1024 * 1024,          // 12 MB Range chunk for large downloads/previews
+  MAX_FOLDER_COPY_ITEMS: 50,                       // Guard against GAS timeout on recursive folder copies
+  RATE_LIMIT_WINDOW_SEC: 900,
   LOGIN_MAX_ATTEMPTS: 8,
   VAULT_MAX_ATTEMPTS: 5,
   KEY_MAX_ATTEMPTS: 10,
@@ -331,9 +331,13 @@ function dispatchAction_(action, body) {
       return handleGuestUnlockByToken_(body);
     case 'guestUpload':
       return handleGuestUpload_(body);
+    case 'guestInitResumableUpload':
+      return handleGuestInitResumableUpload_(body);
     case 'guestDownload':
     case 'guestPreview':
       return handleGuestDownload_(body, action === 'guestPreview');
+    case 'guestDownloadChunk':
+      return handleGuestDownloadChunk_(body);
     case 'guestCreateFolder':
       return handleGuestCreateFolder_(body);
     case 'guestRenameFolder':
@@ -360,6 +364,14 @@ function dispatchAction_(action, body) {
     case 'guestGetSessionInfo':
       return { success: true, guestId: 'public_guest', status: 'active' };
 
+    // --- Shared Resumable Chunked Upload Protocol (Personal & Guest, unlimited file size!) ---
+    case 'initResumableUpload':
+      return handleOwnerInitResumableUpload_(body);
+    case 'uploadResumableChunk':
+      return handleUploadResumableChunk_(body);
+    case 'cancelResumableUpload':
+      return handleCancelResumableUpload_(body);
+
     // --- Personal Workspace (Owner Authenticated) ---
     case 'list':
       return handleOwnerList_(body);
@@ -370,6 +382,8 @@ function dispatchAction_(action, body) {
     case 'download':
     case 'preview':
       return handleOwnerDownload_(body, action === 'preview');
+    case 'downloadChunk':
+      return handleOwnerDownloadChunk_(body);
     case 'update':
       return handleOwnerUpdateFile_(body);
     case 'updateMeta':
@@ -1598,7 +1612,7 @@ function handleUpgradeVaultEncryption_(body) {
 
   if (!body.fileData) throw makeError_('BAD_REQUEST', 'Encrypted payload required.');
   const decoded = Utilities.base64Decode(body.fileData);
-  if (decoded.length > CONFIG.MAX_PERSONAL_UPLOAD_BYTES) throw makeError_('FILE_TOO_LARGE', 'Encrypted file exceeds upload limit.');
+  if (decoded.length > CONFIG.MAX_SINGLE_REQUEST_BYTES) throw makeError_('FILE_TOO_LARGE', 'Single-request encryption upgrade exceeds safe payload size.');
   const docFolder = DriveApp.getFolderById(getDocumentFolderId_());
   const encBlob = Utilities.newBlob(decoded, 'application/octet-stream', found.row.FileName + '.aksenc');
   const newDriveFile = docFolder.createFile(encBlob);
@@ -1776,10 +1790,7 @@ function getFileExtension_(name) {
   return idx > 0 ? s.slice(idx + 1).toLowerCase() : '';
 }
 
-function validateGuestFileSafety_(fileName, mimeType, sizeBytes) {
-  if (sizeBytes > CONFIG.MAX_GUEST_FILE_BYTES) {
-    throw makeError_('FILE_TOO_LARGE', 'Guest uploads are limited to ' + formatSizeDisplay_(CONFIG.MAX_GUEST_FILE_BYTES) + ' per file.');
-  }
+function validateGuestFileSafety_(fileName, mimeType) {
   const ext = getFileExtension_(fileName);
   if (CONFIG.BLOCKED_GUEST_EXTENSIONS.indexOf(ext) !== -1) {
     throw makeError_('BLOCKED_FILE_TYPE', 'Executable or script file type (.' + ext + ') is blocked in Guest Workspace.');
@@ -1984,6 +1995,118 @@ function listWorkspaceItems_(workspaceType, ownerId, vaultUnlocked) {
   };
 }
 
+function finalizePersonalFileRecord_(p) {
+  const now = new Date().toISOString();
+  const queueId = 'que_' + randomHex_(14);
+  const fileSizeDisplay = formatSizeDisplay_(p.actualBytes);
+  const category = p.category || detectCategory_(p.mimeType, p.finalName);
+
+  if (p.existingDup && p.dupPolicy === 'replace') {
+    const nextVer = (parseInt(p.existingDup.CurrentVersion, 10) || 1) + 1;
+    if (!p.checksum || p.existingDup.ChecksumSHA256 !== p.checksum) {
+      appendRowObj_(SHEETS.FILE_VERSIONS, {
+        VersionID: 'ver_' + randomHex_(14),
+        ResourceID: p.existingDup.FileID,
+        ResourceType: 'file',
+        VersionNumber: String(p.existingDup.CurrentVersion || '1'),
+        DriveFileID: p.existingDup.DriveFileID,
+        FileName: p.existingDup.FileName,
+        MimeType: p.existingDup.MimeType,
+        FileSizeBytes: p.existingDup.FileSizeBytes,
+        ChecksumSHA256: p.existingDup.ChecksumSHA256,
+        NoteContent: '',
+        Summary: 'Replaced by new upload',
+        CreatedBy: p.ownerId,
+        CreatedAt: p.existingDup.UpdatedAt || p.existingDup.CreatedAt || now
+      });
+    }
+    const updatedRow = updateRowObj_(SHEETS.FILES, p.existingDup._rowIndex, p.filesTbl.headers, p.existingDup, {
+      DriveFileID: p.driveFileId,
+      MimeType: p.mimeType,
+      FileSizeBytes: String(p.actualBytes),
+      FileSize: fileSizeDisplay,
+      ChecksumSHA256: p.checksum || '',
+      CurrentVersion: String(nextVer),
+      IsEncrypted: String(p.isEncrypted),
+      EncryptionMeta: p.encryptionMeta || '',
+      UpdatedAt: now
+    });
+    appendRowObj_(SHEETS.UPLOAD_QUEUE, {
+      QueueID: queueId, OwnerID: p.ownerId, WorkspaceType: p.workspaceType,
+      ParentFolderID: p.validatedParent, FileName: p.finalName, MimeType: p.mimeType,
+      FileSizeBytes: String(p.actualBytes), Status: 'completed', ChecksumSHA256: p.checksum || '',
+      ErrorMessage: '', CreatedAt: now, UpdatedAt: now
+    });
+    logActivity_(p.actorType, p.ownerId, 'upload_version', p.existingDup.FileID, 'file', p.finalName, 'Uploaded v' + nextVer, p.workspaceType);
+    return { success: true, fileId: p.existingDup.FileID, replaced: true, file: sanitizeFileDto_(updatedRow, false) };
+  }
+
+  const fileId = 'fil_' + randomHex_(18);
+  const created = appendRowObj_(SHEETS.FILES, {
+    FileID: fileId,
+    DriveFileID: p.driveFileId,
+    OwnerID: p.ownerId,
+    WorkspaceType: p.workspaceType,
+    ParentFolderID: p.validatedParent,
+    FileName: p.finalName,
+    OriginalFileName: p.origName,
+    Description: String(p.description || ''),
+    Category: category,
+    MimeType: p.mimeType,
+    FileSizeBytes: String(p.actualBytes),
+    FileSize: fileSizeDisplay,
+    FileLink: '',
+    Tags: String(p.tags || ''),
+    Visibility: 'private',
+    IsFavorite: 'false',
+    IsVault: String(p.isVault),
+    IsEncrypted: String(p.isEncrypted),
+    EncryptionMeta: p.encryptionMeta || '',
+    IsTrash: 'false',
+    TrashDate: '',
+    GuestStatus: '',
+    ChecksumSHA256: p.checksum || '',
+    CurrentVersion: '1',
+    NoteContent: '',
+    LastOpenedAt: '',
+    CreatedAt: now,
+    UpdatedAt: now
+  });
+
+  appendRowObj_(SHEETS.FILE_VERSIONS, {
+    VersionID: 'ver_' + randomHex_(14),
+    ResourceID: fileId,
+    ResourceType: 'file',
+    VersionNumber: '1',
+    DriveFileID: p.driveFileId,
+    FileName: p.finalName,
+    MimeType: p.mimeType,
+    FileSizeBytes: String(p.actualBytes),
+    ChecksumSHA256: p.checksum || '',
+    NoteContent: '',
+    Summary: 'Initial upload',
+    CreatedBy: p.ownerId,
+    CreatedAt: now
+  });
+
+  appendRowObj_(SHEETS.UPLOAD_QUEUE, {
+    QueueID: queueId, OwnerID: p.ownerId, WorkspaceType: p.workspaceType,
+    ParentFolderID: p.validatedParent, FileName: p.finalName, MimeType: p.mimeType,
+    FileSizeBytes: String(p.actualBytes), Status: 'completed', ChecksumSHA256: p.checksum || '',
+    ErrorMessage: '', CreatedAt: now, UpdatedAt: now
+  });
+
+  logActivity_(p.actorType, p.ownerId, 'upload', fileId, 'file', p.finalName, fileSizeDisplay + ' (' + category + ')', p.workspaceType);
+
+  return {
+    success: true,
+    fileId: fileId,
+    fileName: p.finalName,
+    category: category,
+    file: sanitizeFileDto_(created, false)
+  };
+}
+
 function performUpload_(opts) {
   const workspaceType = opts.workspaceType;
   const ownerId = opts.ownerId;
@@ -2002,26 +2125,18 @@ function performUpload_(opts) {
   const desiredName = String(body.fileName || origName).trim();
   const mimeType = String(body.mimeType || 'application/octet-stream').trim();
 
-  // Check pre-decode base64 size first to fail fast
   const approxBytes = Math.floor(body.fileData.length * 0.75);
-  const maxBytes = workspaceType === 'guest' ? CONFIG.MAX_GUEST_FILE_BYTES : CONFIG.MAX_PERSONAL_UPLOAD_BYTES;
-  if (approxBytes > maxBytes * 1.05) {
+  if (approxBytes > CONFIG.MAX_SINGLE_REQUEST_BYTES) {
     throw makeError_(
-      'FILE_TOO_LARGE',
-      'File exceeds the ' + formatSizeDisplay_(maxBytes) + ' single-request Apps Script upload limit.'
+      'USE_RESUMABLE_UPLOAD',
+      'File exceeds single-shot threshold; use resumable chunked upload.'
     );
   }
 
   const decoded = Utilities.base64Decode(body.fileData);
   const actualBytes = decoded.length;
-  if (actualBytes > maxBytes) {
-    throw makeError_(
-      'FILE_TOO_LARGE',
-      'File (' + formatSizeDisplay_(actualBytes) + ') exceeds the ' + formatSizeDisplay_(maxBytes) + ' upload limit.'
-    );
-  }
   if (workspaceType === 'guest') {
-    validateGuestFileSafety_(origName, mimeType, actualBytes);
+    validateGuestFileSafety_(origName, mimeType);
   }
 
   const checksum = sha256BytesHex_(decoded);
@@ -2054,144 +2169,58 @@ function performUpload_(opts) {
     finalName = dot > 0 ? desiredName.slice(0, dot) + suffix + desiredName.slice(dot) : desiredName + suffix;
   }
 
-  const queueId = 'que_' + randomHex_(14);
-  const now = new Date().toISOString();
-
-  // If replacing existing duplicate, save previous version & upload new Drive blob
   const storedMime = isEncrypted ? 'application/octet-stream' : mimeType;
   const blobName = isEncrypted ? (finalName + '.aksenc') : finalName;
   const blob = Utilities.newBlob(decoded, storedMime, blobName);
   const driveFile = targetFolder.createFile(blob);
   driveFile.setName(blobName);
-  // CRITICAL SECURITY FIX: Never auto-share uploaded files publicly on Drive!
   try { driveFile.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE); } catch (e) {}
 
-  const category = body.category || detectCategory_(mimeType, finalName);
-  const fileSizeDisplay = formatSizeDisplay_(actualBytes);
-
-  if (existingDup && dupPolicy === 'replace') {
-    const nextVer = (parseInt(existingDup.CurrentVersion, 10) || 1) + 1;
-    if (existingDup.ChecksumSHA256 !== checksum) {
-      appendRowObj_(SHEETS.FILE_VERSIONS, {
-        VersionID: 'ver_' + randomHex_(14),
-        ResourceID: existingDup.FileID,
-        ResourceType: 'file',
-        VersionNumber: String(existingDup.CurrentVersion || '1'),
-        DriveFileID: existingDup.DriveFileID,
-        FileName: existingDup.FileName,
-        MimeType: existingDup.MimeType,
-        FileSizeBytes: existingDup.FileSizeBytes,
-        ChecksumSHA256: existingDup.ChecksumSHA256,
-        NoteContent: '',
-        Summary: 'Replaced by new upload',
-        CreatedBy: ownerId,
-        CreatedAt: existingDup.UpdatedAt || existingDup.CreatedAt || now
-      });
-    }
-    const updatedRow = updateRowObj_(SHEETS.FILES, existingDup._rowIndex, filesTbl.headers, existingDup, {
-      DriveFileID: driveFile.getId(),
-      MimeType: mimeType,
-      FileSizeBytes: String(actualBytes),
-      FileSize: fileSizeDisplay,
-      ChecksumSHA256: checksum,
-      CurrentVersion: String(nextVer),
-      IsEncrypted: String(isEncrypted),
-      EncryptionMeta: encryptionMeta,
-      UpdatedAt: now
-    });
-    appendRowObj_(SHEETS.UPLOAD_QUEUE, {
-      QueueID: queueId, OwnerID: ownerId, WorkspaceType: workspaceType,
-      ParentFolderID: validatedParent, FileName: finalName, MimeType: mimeType,
-      FileSizeBytes: String(actualBytes), Status: 'completed', ChecksumSHA256: checksum,
-      ErrorMessage: '', CreatedAt: now, UpdatedAt: now
-    });
-    logActivity_(actorType, ownerId, 'upload_version', existingDup.FileID, 'file', finalName, 'Uploaded v' + nextVer, workspaceType);
-    return { success: true, fileId: existingDup.FileID, replaced: true, file: sanitizeFileDto_(updatedRow, false) };
-  }
-
-  const fileId = 'fil_' + randomHex_(18);
-  const created = appendRowObj_(SHEETS.FILES, {
-    FileID: fileId,
-    DriveFileID: driveFile.getId(),
-    OwnerID: ownerId,
-    WorkspaceType: workspaceType,
-    ParentFolderID: validatedParent,
-    FileName: finalName,
-    OriginalFileName: origName,
-    Description: String(body.description || ''),
-    Category: category,
-    MimeType: mimeType,
-    FileSizeBytes: String(actualBytes),
-    FileSize: fileSizeDisplay,
-    FileLink: '',
-    Tags: String(body.tags || ''),
-    Visibility: 'private',
-    IsFavorite: 'false',
-    IsVault: String(isVault),
-    IsEncrypted: String(isEncrypted),
-    EncryptionMeta: encryptionMeta,
-    IsTrash: 'false',
-    TrashDate: '',
-    GuestStatus: workspaceType === 'guest' ? 'pending' : '',
-    ChecksumSHA256: checksum,
-    CurrentVersion: '1',
-    NoteContent: '',
-    LastOpenedAt: '',
-    CreatedAt: now,
-    UpdatedAt: now
+  return finalizePersonalFileRecord_({
+    workspaceType: workspaceType,
+    ownerId: ownerId,
+    actorType: actorType,
+    validatedParent: validatedParent,
+    finalName: finalName,
+    origName: origName,
+    description: String(body.description || ''),
+    tags: String(body.tags || ''),
+    category: body.category || '',
+    mimeType: mimeType,
+    actualBytes: actualBytes,
+    checksum: checksum,
+    driveFileId: driveFile.getId(),
+    isVault: isVault,
+    isEncrypted: isEncrypted,
+    encryptionMeta: encryptionMeta,
+    existingDup: existingDup,
+    dupPolicy: dupPolicy,
+    filesTbl: filesTbl
   });
-
-  appendRowObj_(SHEETS.FILE_VERSIONS, {
-    VersionID: 'ver_' + randomHex_(14),
-    ResourceID: fileId,
-    ResourceType: 'file',
-    VersionNumber: '1',
-    DriveFileID: driveFile.getId(),
-    FileName: finalName,
-    MimeType: mimeType,
-    FileSizeBytes: String(actualBytes),
-    ChecksumSHA256: checksum,
-    NoteContent: '',
-    Summary: 'Initial upload',
-    CreatedBy: ownerId,
-    CreatedAt: now
-  });
-
-  appendRowObj_(SHEETS.UPLOAD_QUEUE, {
-    QueueID: queueId, OwnerID: ownerId, WorkspaceType: workspaceType,
-    ParentFolderID: validatedParent, FileName: finalName, MimeType: mimeType,
-    FileSizeBytes: String(actualBytes), Status: 'completed', ChecksumSHA256: checksum,
-    ErrorMessage: '', CreatedAt: now, UpdatedAt: now
-  });
-
-  logActivity_(actorType, ownerId, 'upload', fileId, 'file', finalName, fileSizeDisplay + ' (' + category + ')', workspaceType);
-
-  return {
-    success: true,
-    fileId: fileId,
-    fileName: finalName,
-    category: category,
-    file: sanitizeFileDto_(created, false)
-  };
 }
 
 function readDriveBlobAsPayload_(row, isPreview) {
   if (!row.DriveFileID) {
     throw makeError_('NOT_FOUND', 'No binary Drive file attached to this item.');
   }
-  const sizeBytes = parseInt(row.FileSizeBytes, 10) || 0;
-  if (sizeBytes > CONFIG.MAX_INLINE_TRANSFER_BYTES) {
-    throw makeError_(
-      'FILE_TOO_LARGE',
-      'File exceeds ' + formatSizeDisplay_(CONFIG.MAX_INLINE_TRANSFER_BYTES) + ' Apps Script transfer limit.'
-    );
-  }
   const dFile = DriveApp.getFileById(row.DriveFileID);
+  const recordedSize = parseInt(row.FileSizeBytes, 10) || dFile.getSize() || 0;
+  if (recordedSize > CONFIG.MAX_INLINE_TRANSFER_BYTES) {
+    return {
+      success: true,
+      chunkedDownload: true,
+      fileId: row.FileID,
+      fileName: row.FileName || dFile.getName(),
+      mimeType: row.MimeType || 'application/octet-stream',
+      fileSizeBytes: recordedSize,
+      chunkSize: CONFIG.DOWNLOAD_CHUNK_BYTES,
+      isEncrypted: row.IsEncrypted === 'true',
+      encryptionMeta: row.EncryptionMeta || '',
+      isPreview: Boolean(isPreview)
+    };
+  }
   const blob = dFile.getBlob();
   const bytes = blob.getBytes();
-  if (bytes.length > CONFIG.MAX_INLINE_TRANSFER_BYTES) {
-    throw makeError_('FILE_TOO_LARGE', 'File exceeds Apps Script download size limit.');
-  }
   return {
     success: true,
     fileId: row.FileID,
@@ -2202,6 +2231,287 @@ function readDriveBlobAsPayload_(row, isPreview) {
     encryptionMeta: row.EncryptionMeta || '',
     isPreview: Boolean(isPreview)
   };
+}
+
+function readDriveRangeChunk_(row, startByte, endByte) {
+  if (!row.DriveFileID) throw makeError_('NOT_FOUND', 'Drive file missing.');
+  const start = parseInt(startByte, 10);
+  const end = parseInt(endByte, 10);
+  if (isNaN(start) || isNaN(end) || start < 0 || end < start || (end - start + 1) > CONFIG.MAX_INLINE_TRANSFER_BYTES) {
+    throw makeError_('BAD_REQUEST', 'Invalid download chunk range.');
+  }
+  const url = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(row.DriveFileID) + '?alt=media';
+  const resp = UrlFetchApp.fetch(url, {
+    method: 'get',
+    headers: {
+      'Authorization': 'Bearer ' + ScriptApp.getOAuthToken(),
+      'Range': 'bytes=' + start + '-' + end
+    },
+    muteHttpExceptions: true
+  });
+  const code = resp.getResponseCode();
+  if (code !== 206 && code !== 200) {
+    throw makeError_('DRIVE_ERROR', 'Failed to read chunk (' + code + '): ' + resp.getContentText());
+  }
+  return {
+    success: true,
+    fileId: row.FileID,
+    start: start,
+    end: end,
+    chunkData: Utilities.base64Encode(resp.getContent())
+  };
+}
+
+function handleOwnerDownloadChunk_(body) {
+  requireOwnerAuth_(body);
+  if (body.isGuestAdmin) {
+    const gfTbl = readTable_(SHEETS.GUEST_FILES);
+    const gfRow = findOneInTable_(gfTbl, 'FileID', body.fileId);
+    if (!gfRow) throw makeError_('NOT_FOUND', 'Guest file not found.');
+    return readDriveRangeChunk_(gfRow, body.start, body.end);
+  }
+  const found = getOwnedFileOrThrow_(body.fileId, body);
+  return readDriveRangeChunk_(found.row, body.start, body.end);
+}
+
+// ---------- SHARED RESUMABLE CHUNKED DRIVE UPLOAD ENGINE ----------
+
+function initiateDriveResumableSession_(fileName, mimeType, fileSizeBytes, targetDriveFolderId) {
+  const url = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable';
+  const metadata = {
+    name: fileName,
+    mimeType: mimeType || 'application/octet-stream',
+    parents: [targetDriveFolderId]
+  };
+  const resp = UrlFetchApp.fetch(url, {
+    method: 'post',
+    contentType: 'application/json; charset=UTF-8',
+    headers: {
+      'Authorization': 'Bearer ' + ScriptApp.getOAuthToken(),
+      'X-Upload-Content-Type': mimeType || 'application/octet-stream',
+      'X-Upload-Content-Length': String(fileSizeBytes)
+    },
+    payload: JSON.stringify(metadata),
+    muteHttpExceptions: true
+  });
+  const code = resp.getResponseCode();
+  if (code !== 200 && code !== 201) {
+    throw makeError_('DRIVE_ERROR', 'Failed to initiate large Drive upload (' + code + '): ' + resp.getContentText());
+  }
+  const headers = resp.getAllHeaders ? resp.getAllHeaders() : resp.getHeaders();
+  const sessionUri = headers['Location'] || headers['location'];
+  if (!sessionUri) {
+    throw makeError_('DRIVE_ERROR', 'Drive resumable session URI missing from response.');
+  }
+  return sessionUri;
+}
+
+function saveResumableSession_(id, obj) {
+  CacheService.getScriptCache().put('rus_' + id, JSON.stringify(obj), 21600);
+}
+
+function loadResumableSession_(id) {
+  if (!id) return null;
+  const raw = CacheService.getScriptCache().get('rus_' + String(id));
+  if (!raw) return null;
+  try { return JSON.parse(raw); } catch (e) { return null; }
+}
+
+function deleteResumableSession_(id) {
+  if (!id) return;
+  try { CacheService.getScriptCache().remove('rus_' + String(id)); } catch (e) {}
+}
+
+function handleOwnerInitResumableUpload_(body) {
+  const isVault = Boolean(body.isVault);
+  const ctx = isVault ? requireVaultAuth_(body) : requireOwnerAuth_(body);
+  const origName = String(body.originalFileName || body.fileName || 'unnamed-file').trim();
+  const desiredName = String(body.fileName || origName).trim();
+  const mimeType = String(body.mimeType || 'application/octet-stream').trim();
+  const fileSizeBytes = parseInt(body.fileSizeBytes, 10) || 0;
+  const foldersTbl = readTable_(SHEETS.FOLDERS);
+  const validatedParent = assertFolderAccessible_(foldersTbl, body.parentFolderId || 'root', 'personal', CONFIG.OWNER_ID, isVault);
+
+  const filesTbl = readTable_(SHEETS.FILES);
+  const dupPolicy = body.duplicatePolicy || 'allow';
+  const sanitizedDesired = sanitizeScalar_(desiredName, 2000);
+  let existingDup = null;
+  for (let i = 0; i < filesTbl.rows.length; i++) {
+    const r = filesTbl.rows[i];
+    if (r.WorkspaceType === 'personal' && r.OwnerID === CONFIG.OWNER_ID &&
+        r.ParentFolderID === validatedParent && r.IsTrash !== 'true' &&
+        (r.FileName === desiredName || r.FileName === sanitizedDesired)) {
+      existingDup = r;
+      break;
+    }
+  }
+  if (existingDup && dupPolicy === 'skip') {
+    return { success: true, skippedDuplicate: true, file: sanitizeFileDto_(existingDup, false) };
+  }
+  let finalName = desiredName;
+  if (existingDup && dupPolicy === 'rename') {
+    const dot = desiredName.lastIndexOf('.');
+    const suffix = ' (copy ' + new Date().toISOString().slice(11, 19).replace(/:/g, '') + '-' + Math.floor(100 + Math.random() * 900) + ')';
+    finalName = dot > 0 ? desiredName.slice(0, dot) + suffix + desiredName.slice(dot) : desiredName + suffix;
+  }
+
+  const isEncrypted = Boolean(body.isEncrypted);
+  const storedMime = isEncrypted ? 'application/octet-stream' : mimeType;
+  const blobName = isEncrypted ? (finalName + '.aksenc') : finalName;
+  const sessionUri = initiateDriveResumableSession_(blobName, storedMime, fileSizeBytes, getDocumentFolderId_());
+  const uploadSessionId = 'rus_' + randomHex_(24);
+
+  saveResumableSession_(uploadSessionId, {
+    uploadSessionId: uploadSessionId,
+    sessionUri: sessionUri,
+    workspaceType: 'personal',
+    ownerId: CONFIG.OWNER_ID,
+    parentFolderId: validatedParent,
+    finalName: finalName,
+    origName: origName,
+    description: String(body.description || ''),
+    tags: String(body.tags || ''),
+    mimeType: mimeType,
+    storedMime: storedMime,
+    fileSizeBytes: fileSizeBytes,
+    dupPolicy: dupPolicy,
+    existingDupFileId: existingDup ? existingDup.FileID : '',
+    isVault: isVault,
+    isEncrypted: isEncrypted,
+    encryptionMeta: body.encryptionMeta ? JSON.stringify(body.encryptionMeta) : '',
+    uploadedBytes: 0
+  });
+
+  return {
+    success: true,
+    uploadSessionId: uploadSessionId,
+    chunkSize: CONFIG.RESUMABLE_CHUNK_BYTES
+  };
+}
+
+function handleUploadResumableChunk_(body) {
+  const uploadSessionId = String((body && body.uploadSessionId) || '').trim();
+  const sess = loadResumableSession_(uploadSessionId);
+  if (!sess) {
+    throw makeError_('SESSION_NOT_FOUND', 'Upload session expired or not found. Please retry upload.');
+  }
+  if (sess.workspaceType === 'personal') {
+    requireOwnerAuth_(body);
+    if (sess.isVault) requireVaultAuth_(body);
+  } else if (sess.expiresAt && new Date(sess.expiresAt).getTime() <= Date.now()) {
+    deleteResumableSession_(uploadSessionId);
+    try { UrlFetchApp.fetch(sess.sessionUri, { method: 'delete', muteHttpExceptions: true }); } catch (e) {}
+    throw makeError_('EXPIRED', 'Guest upload timeline expired during upload.');
+  }
+
+  if (!body.chunkData || typeof body.chunkData !== 'string') {
+    throw makeError_('BAD_REQUEST', 'Missing chunk data.');
+  }
+  const bytes = Utilities.base64Decode(body.chunkData);
+  const start = parseInt(body.start, 10);
+  const end = parseInt(body.end, 10);
+  const total = parseInt(body.total || sess.fileSizeBytes, 10);
+  if (isNaN(start) || isNaN(end) || isNaN(total) || start < 0 || end < start || bytes.length !== (end - start + 1)) {
+    throw makeError_('BAD_REQUEST', 'Invalid chunk byte range or length.');
+  }
+
+  const resp = UrlFetchApp.fetch(sess.sessionUri, {
+    method: 'put',
+    contentType: sess.storedMime || sess.mimeType || 'application/octet-stream',
+    headers: {
+      'Authorization': 'Bearer ' + ScriptApp.getOAuthToken(),
+      'Content-Range': 'bytes ' + start + '-' + end + '/' + total
+    },
+    payload: bytes,
+    muteHttpExceptions: true
+  });
+  const code = resp.getResponseCode();
+
+  if (code === 308) {
+    let nextOffset = end + 1;
+    const h = resp.getAllHeaders ? resp.getAllHeaders() : resp.getHeaders();
+    const rng = h['Range'] || h['range'];
+    if (rng) {
+      const m = String(rng).match(/bytes=0-(\d+)/i);
+      if (m) nextOffset = parseInt(m[1], 10) + 1;
+    }
+    sess.uploadedBytes = nextOffset;
+    saveResumableSession_(uploadSessionId, sess);
+    return { success: true, completed: false, nextOffset: nextOffset };
+  }
+
+  if (code === 200 || code === 201) {
+    const driveMeta = JSON.parse(resp.getContentText() || '{}');
+    const driveFileId = driveMeta.id;
+    if (!driveFileId) throw makeError_('DRIVE_ERROR', 'Upload finished without a Drive file ID.');
+    try { DriveApp.getFileById(driveFileId).setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE); } catch (e) {}
+
+    deleteResumableSession_(uploadSessionId);
+
+    return withScriptLock_(function() {
+      let out;
+      if (sess.workspaceType === 'personal') {
+        const filesTbl = readTable_(SHEETS.FILES);
+        const existingDup = sess.existingDupFileId ? findOneInTable_(filesTbl, 'FileID', sess.existingDupFileId) : null;
+        out = finalizePersonalFileRecord_({
+          workspaceType: 'personal',
+          ownerId: CONFIG.OWNER_ID,
+          actorType: 'owner',
+          validatedParent: sess.parentFolderId || 'root',
+          finalName: sess.finalName,
+          origName: sess.origName,
+          description: sess.description || '',
+          tags: sess.tags || '',
+          category: '',
+          mimeType: sess.mimeType,
+          actualBytes: total,
+          checksum: '',
+          driveFileId: driveFileId,
+          isVault: Boolean(sess.isVault),
+          isEncrypted: Boolean(sess.isEncrypted),
+          encryptionMeta: sess.encryptionMeta || '',
+          existingDup: existingDup,
+          dupPolicy: sess.dupPolicy || 'allow',
+          filesTbl: filesTbl
+        });
+      } else {
+        out = finalizeGuestFileRecord_({
+          parentFolderId: sess.parentFolderId || 'root',
+          driveFileId: driveFileId,
+          finalName: sess.finalName,
+          origName: sess.origName,
+          description: sess.description || '',
+          tags: sess.tags || '',
+          mimeType: sess.mimeType,
+          actualBytes: total,
+          visibility: sess.visibility,
+          accessMode: sess.accessMode,
+          tokenHash: sess.tokenHash || '',
+          tokenNumber: sess.tokenNumber || '',
+          batchId: sess.batchId || '',
+          timelineKey: sess.timelineKey,
+          expiresAt: sess.expiresAt
+        });
+      }
+      out.completed = true;
+      return out;
+    });
+  }
+
+  if (code >= 500 || code === 429) {
+    return { error: 'Temporary Drive error (' + code + '). Retry chunk.', code: 'CHUNK_RETRY', retryable: true };
+  }
+  throw makeError_('DRIVE_ERROR', 'Drive resumable upload error (' + code + '): ' + resp.getContentText());
+}
+
+function handleCancelResumableUpload_(body) {
+  const uploadSessionId = String((body && body.uploadSessionId) || '').trim();
+  const sess = loadResumableSession_(uploadSessionId);
+  if (!sess) return { success: true };
+  if (sess.workspaceType === 'personal') requireOwnerAuth_(body);
+  deleteResumableSession_(uploadSessionId);
+  try { UrlFetchApp.fetch(sess.sessionUri, { method: 'delete', headers: { 'Authorization': 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true }); } catch (e) {}
+  return { success: true };
 }
 
 // ============================================================================
@@ -3651,6 +3961,106 @@ function handleGuestUnlockByToken_(body) {
   };
 }
 
+function prepareGuestUploadParams_(body, nowMs) {
+  const origName = String(body.originalFileName || body.fileName || 'guest_upload');
+  const mimeType = String(body.mimeType || 'application/octet-stream');
+  validateGuestFileSafety_(origName, mimeType);
+
+  const foldersTbl = readTable_(SHEETS.GUEST_FOLDERS);
+  const filesTbl = readTable_(SHEETS.GUEST_FILES);
+  const parentFolderId = String(body.parentFolderId || 'root').trim() || 'root';
+
+  let visibility = body.visibility === 'private' ? 'private' : 'public';
+  let accessMode = body.accessMode === 'edit' ? 'edit' : 'view';
+  let timelineKey = '';
+  let expiresAt = '';
+  let tokenHash = '';
+  let tokenNumber = '';
+  let batchId = String(body.batchId || '').trim().slice(0, 64);
+
+  if (parentFolderId !== 'root') {
+    const parent = findOneInTable_(foldersTbl, 'FolderID', parentFolderId);
+    if (!parent || isGuestRowExpired_(parent, nowMs)) {
+      throw makeError_('NOT_FOUND', 'Destination folder not found or expired.');
+    }
+    verifyGuestWriteAllowed_(parent, body, true);
+    visibility = parent.Visibility === 'private' ? 'private' : 'public';
+    accessMode = parent.AccessMode === 'edit' ? 'edit' : 'view';
+    timelineKey = parent.TimelineKey;
+    expiresAt = parent.ExpiresAt;
+    tokenHash = parent.TokenHash || '';
+    if (parent.BatchId && !batchId) batchId = parent.BatchId;
+    if (visibility === 'private' && body.accessToken) tokenNumber = String(body.accessToken).trim();
+  } else {
+    const parsedT = parseGuestTimelineMs_(body.timeline || body.timelineKey);
+    timelineKey = parsedT.key;
+    expiresAt = new Date(nowMs + parsedT.ms).toISOString();
+    if (visibility === 'private') {
+      const tokInfo = resolvePrivateTokenForCreate_(body, filesTbl, foldersTbl, nowMs);
+      tokenNumber = tokInfo.tokenNumber;
+      tokenHash = tokInfo.tokenHash;
+    }
+  }
+
+  return {
+    origName: origName,
+    mimeType: mimeType,
+    finalName: String(body.fileName || origName).trim().slice(0, 180) || origName,
+    parentFolderId: parentFolderId,
+    foldersTbl: foldersTbl,
+    visibility: visibility,
+    accessMode: accessMode,
+    timelineKey: timelineKey,
+    expiresAt: expiresAt,
+    tokenHash: tokenHash,
+    tokenNumber: tokenNumber,
+    batchId: batchId
+  };
+}
+
+function finalizeGuestFileRecord_(p) {
+  const nowIso = new Date().toISOString();
+  const fileId = 'gfil_' + randomHex_(16);
+  const category = detectCategory_(p.mimeType, p.finalName);
+  const fileSizeDisplay = formatSizeDisplay_(p.actualBytes);
+
+  const created = appendRowObj_(SHEETS.GUEST_FILES, {
+    FileID: fileId,
+    DriveFileID: p.driveFileId,
+    ParentFolderID: p.parentFolderId,
+    FileName: p.finalName,
+    OriginalFileName: p.origName,
+    Description: String(p.description || ''),
+    Tags: String(p.tags || ''),
+    Category: category,
+    MimeType: p.mimeType,
+    FileSizeBytes: String(p.actualBytes),
+    FileSize: fileSizeDisplay,
+    NoteContent: '',
+    Visibility: p.visibility,
+    AccessMode: p.accessMode,
+    TokenHash: p.tokenHash || '',
+    BatchId: p.batchId || '',
+    TimelineKey: p.timelineKey,
+    ExpiresAt: p.expiresAt,
+    CreatedAt: nowIso,
+    UpdatedAt: nowIso
+  });
+
+  logActivity_('guest', 'public_guest', 'guest_upload', fileId, 'file', p.finalName, p.visibility + '/' + p.accessMode + ' (' + p.timelineKey + ')', 'guest');
+
+  const res = {
+    success: true,
+    fileId: fileId,
+    fileName: p.finalName,
+    file: sanitizeGuestFileDto_(created)
+  };
+  if (p.visibility === 'private' && p.tokenNumber && p.parentFolderId === 'root') {
+    res.tokenNumber = p.tokenNumber;
+  }
+  return res;
+}
+
 function handleGuestUpload_(body) {
   return withScriptLock_(function() {
     purgeExpiredGuestItems_();
@@ -3658,107 +4068,89 @@ function handleGuestUpload_(body) {
       throw makeError_('BAD_REQUEST', 'No file data provided.');
     }
     const base64Str = String(body.fileData);
-    const approxBytes = Math.floor(base64Str.length * 0.75);
-    const origName = String(body.originalFileName || body.fileName || 'guest_upload');
-    const mimeType = String(body.mimeType || 'application/octet-stream');
-    validateGuestFileSafety_(origName, mimeType, approxBytes);
-
+    if (Math.floor(base64Str.length * 0.75) > CONFIG.MAX_SINGLE_REQUEST_BYTES) {
+      throw makeError_('USE_RESUMABLE_UPLOAD', 'File exceeds single-shot threshold; use resumable chunked upload.');
+    }
+    const nowMs = Date.now();
+    const prep = prepareGuestUploadParams_(body, nowMs);
     const bytes = Utilities.base64Decode(base64Str);
     const actualBytes = bytes.length;
-    validateGuestFileSafety_(origName, mimeType, actualBytes);
 
-    const now = new Date();
-    const nowMs = now.getTime();
-    const nowIso = now.toISOString();
-    const foldersTbl = readTable_(SHEETS.GUEST_FOLDERS);
-    const filesTbl = readTable_(SHEETS.GUEST_FILES);
-    const parentFolderId = String(body.parentFolderId || 'root').trim() || 'root';
-
-    // Total storage guard
-    let currentGuestBytes = 0;
-    filesTbl.rows.forEach(function(r) { currentGuestBytes += (parseInt(r.FileSizeBytes, 10) || 0); });
-    if (currentGuestBytes + actualBytes > CONFIG.MAX_GUEST_TOTAL_BYTES) {
-      throw makeError_('QUOTA_EXCEEDED', 'Guest storage quota is currently full. Wait for expired items to clear.');
-    }
-
-    let visibility = body.visibility === 'private' ? 'private' : 'public';
-    let accessMode = body.accessMode === 'edit' ? 'edit' : 'view';
-    let timelineKey = '';
-    let expiresAt = '';
-    let tokenHash = '';
-    let tokenNumber = '';
-    let batchId = String(body.batchId || '').trim().slice(0, 64);
-
-    if (parentFolderId !== 'root') {
-      const parent = findOneInTable_(foldersTbl, 'FolderID', parentFolderId);
-      if (!parent || isGuestRowExpired_(parent, nowMs)) {
-        throw makeError_('NOT_FOUND', 'Destination folder not found or expired.');
-      }
-      verifyGuestWriteAllowed_(parent, body, true);
-      visibility = parent.Visibility === 'private' ? 'private' : 'public';
-      accessMode = parent.AccessMode === 'edit' ? 'edit' : 'view';
-      timelineKey = parent.TimelineKey;
-      expiresAt = parent.ExpiresAt;
-      tokenHash = parent.TokenHash || '';
-      if (parent.BatchId && !batchId) batchId = parent.BatchId;
-      if (visibility === 'private' && body.accessToken) tokenNumber = String(body.accessToken).trim();
-    } else {
-      const parsedT = parseGuestTimelineMs_(body.timeline || body.timelineKey);
-      timelineKey = parsedT.key;
-      expiresAt = new Date(nowMs + parsedT.ms).toISOString();
-      if (visibility === 'private') {
-        const tokInfo = resolvePrivateTokenForCreate_(body, filesTbl, foldersTbl, nowMs);
-        tokenNumber = tokInfo.tokenNumber;
-        tokenHash = tokInfo.tokenHash;
-      }
-    }
-
-    const finalName = String(body.fileName || origName).trim().slice(0, 180) || origName;
-    const driveFolder = resolveTargetGuestDriveFolder_(foldersTbl, parentFolderId);
-    const blob = Utilities.newBlob(bytes, mimeType, finalName);
+    const driveFolder = resolveTargetGuestDriveFolder_(prep.foldersTbl, prep.parentFolderId);
+    const blob = Utilities.newBlob(bytes, prep.mimeType, prep.finalName);
     const driveFile = driveFolder.createFile(blob);
     try { driveFile.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE); } catch (e) {}
 
-    const fileId = 'gfil_' + randomHex_(16);
-    const category = detectCategory_(mimeType, finalName);
-    const fileSizeDisplay = formatSizeDisplay_(actualBytes);
+    return finalizeGuestFileRecord_({
+      parentFolderId: prep.parentFolderId,
+      driveFileId: driveFile.getId(),
+      finalName: prep.finalName,
+      origName: prep.origName,
+      description: String(body.description || ''),
+      tags: String(body.tags || ''),
+      mimeType: prep.mimeType,
+      actualBytes: actualBytes,
+      visibility: prep.visibility,
+      accessMode: prep.accessMode,
+      tokenHash: prep.tokenHash,
+      tokenNumber: prep.tokenNumber,
+      batchId: prep.batchId,
+      timelineKey: prep.timelineKey,
+      expiresAt: prep.expiresAt
+    });
+  });
+}
 
-    const created = appendRowObj_(SHEETS.GUEST_FILES, {
-      FileID: fileId,
-      DriveFileID: driveFile.getId(),
-      ParentFolderID: parentFolderId,
-      FileName: finalName,
-      OriginalFileName: origName,
-      Description: String(body.description || ''),
-      Tags: String(body.tags || ''),
-      Category: category,
-      MimeType: mimeType,
-      FileSizeBytes: String(actualBytes),
-      FileSize: fileSizeDisplay,
-      NoteContent: '',
-      Visibility: visibility,
-      AccessMode: accessMode,
-      TokenHash: tokenHash,
-      BatchId: batchId,
-      TimelineKey: timelineKey,
-      ExpiresAt: expiresAt,
-      CreatedAt: nowIso,
-      UpdatedAt: nowIso
+function handleGuestInitResumableUpload_(body) {
+  return withScriptLock_(function() {
+    purgeExpiredGuestItems_();
+    const nowMs = Date.now();
+    const prep = prepareGuestUploadParams_(body, nowMs);
+    const fileSizeBytes = parseInt(body.fileSizeBytes, 10) || 0;
+    const driveFolder = resolveTargetGuestDriveFolder_(prep.foldersTbl, prep.parentFolderId);
+    const sessionUri = initiateDriveResumableSession_(prep.finalName, prep.mimeType, fileSizeBytes, driveFolder.getId());
+    const uploadSessionId = 'rus_' + randomHex_(24);
+
+    saveResumableSession_(uploadSessionId, {
+      uploadSessionId: uploadSessionId,
+      sessionUri: sessionUri,
+      workspaceType: 'guest',
+      parentFolderId: prep.parentFolderId,
+      finalName: prep.finalName,
+      origName: prep.origName,
+      description: String(body.description || ''),
+      tags: String(body.tags || ''),
+      mimeType: prep.mimeType,
+      storedMime: prep.mimeType,
+      fileSizeBytes: fileSizeBytes,
+      visibility: prep.visibility,
+      accessMode: prep.accessMode,
+      tokenHash: prep.tokenHash,
+      tokenNumber: prep.tokenNumber,
+      batchId: prep.batchId,
+      timelineKey: prep.timelineKey,
+      expiresAt: prep.expiresAt,
+      uploadedBytes: 0
     });
 
-    logActivity_('guest', 'public_guest', 'guest_upload', fileId, 'file', finalName, visibility + '/' + accessMode + ' (' + timelineKey + ')', 'guest');
-
-    const res = {
+    const out = {
       success: true,
-      fileId: fileId,
-      fileName: finalName,
-      file: sanitizeGuestFileDto_(created)
+      uploadSessionId: uploadSessionId,
+      chunkSize: CONFIG.RESUMABLE_CHUNK_BYTES
     };
-    if (visibility === 'private' && tokenNumber && parentFolderId === 'root') {
-      res.tokenNumber = tokenNumber;
+    if (prep.visibility === 'private' && prep.tokenNumber && prep.parentFolderId === 'root') {
+      out.tokenNumber = prep.tokenNumber;
     }
-    return res;
+    return out;
   });
+}
+
+function handleGuestDownloadChunk_(body) {
+  purgeExpiredGuestItemsIfAny_();
+  const filesTbl = readTable_(SHEETS.GUEST_FILES);
+  const row = findOneInTable_(filesTbl, 'FileID', body.fileId);
+  resolveGuestTokenAuthorized_(row, body);
+  return readDriveRangeChunk_(row, body.start, body.end);
 }
 
 function handleGuestCreateFolder_(body) {
